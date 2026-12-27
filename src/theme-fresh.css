@@ -417,32 +417,11 @@ body {
   border-color: hsla(168, 50%, 68%, 0.3);
 }
 
-.win-btn {
-  color: var(--muted);
-}
-
-.win-btn:hover,
-.win-btn.is-pointer-hover {
-  color: var(--text);
-}
-
-.win-btn:hover::before,
-.win-btn.is-pointer-hover::before {
-  background: rgba(17, 24, 39, 0.06);
-  border-color: transparent;
-  box-shadow: none;
-}
-
-.win-btn.close:hover,
-.win-btn.close.is-pointer-hover {
-  color: #fff;
-}
-
-.win-btn.close:hover::before,
-.win-btn.close.is-pointer-hover::before {
-  background: #e5484d;
-  border-color: #e5484d;
-  box-shadow: none;
+.win-controls {
+  --caption-ink: var(--muted);
+  --caption-hover-ink: #224b46;
+  --caption-hover: #d9efea;
+  --caption-pressed: #b5d9d2;
 }
 
 /* ---------- Shared buttons / page headers ---------- */

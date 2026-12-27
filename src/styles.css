@@ -794,75 +794,62 @@ img {
 
 .win-btn {
   position: relative;
-  z-index: 1;
-  width: 44px;
+  flex: 0 0 44px;
   height: 40px;
   display: grid;
   place-items: center;
+  padding: 0;
   border: 0;
-  /* 按钮本身的命中区保持直角，圆角只画在 ::before 高亮层上 */
   border-radius: 0;
   background: transparent;
-  color: #6b7280;
+  color: var(--caption-ink, #6b7280);
   cursor: pointer;
   -webkit-app-region: no-drag;
-  transition: color 0.16s;
 }
 
-/* 高亮和点击热区完全一致：整格 44×40，圆角与 B 站客户端标题栏一致 */
+/* The square button owns the hit area. Its rounded fill and SVG never intercept input. */
 .win-btn::before {
   content: '';
   position: absolute;
   inset: 0;
-  border: 1px solid transparent;
   border-radius: 8px;
-  background: transparent;
+  background-color: transparent;
   pointer-events: none;
-  transition: background 0.16s, border-color 0.16s, box-shadow 0.16s;
+  transition: background-color 80ms ease-out;
 }
 
 .win-btn .icon {
   position: relative;
-  z-index: 1;
   width: 16px;
   height: 16px;
   stroke-width: 1.8;
-  transition: transform 0.16s var(--ease);
+  pointer-events: none;
 }
 
-.win-btn:hover,
-.win-btn.is-pointer-hover {
-  color: #1f2937;
+.win-btn:hover { color: var(--caption-hover-ink, #1f2937); }
+.win-btn:hover::before {
+  background-color: var(--caption-hover, #dfe7eb);
+  transition-duration: 0s;
 }
+.win-btn.close:hover { color: white; }
+.win-btn.close:hover::before { background-color: #cf3745; }
 
-.win-btn:hover::before,
-.win-btn.is-pointer-hover::before {
-  background: rgba(17, 24, 39, 0.06);
-  border-color: transparent;
-  box-shadow: none;
-}
-
-.win-btn:hover .icon,
-.win-btn.is-pointer-hover .icon {
-  transform: scale(1.04);
-}
-
+/* Paint on pointer-down; do not wait for a tween or delay the window command. */
 .win-btn:active::before {
-  background: rgba(17, 24, 39, 0.1);
+  background-color: var(--caption-pressed, #c2cdd3);
+  transition-duration: 0s;
+}
+.win-btn.close:active { color: white; }
+.win-btn.close:active::before { background-color: #a62434; }
+.win-btn:active .icon { transform: scale(.92); }
+.win-btn:focus-visible {
+  outline: 2px solid var(--caption-hover-ink, currentColor);
+  outline-offset: -3px;
+}
+@media (forced-colors: active) {
+  .win-btn:is(:hover, :active)::before { border: 1px solid ButtonText; }
 }
 
-.win-btn.close:hover,
-.win-btn.close.is-pointer-hover {
-  color: #fff;
-}
-
-.win-btn.close:hover::before,
-.win-btn.close.is-pointer-hover::before {
-  background: #e5484d;
-  border-color: #e5484d;
-}
-
-.win-btn:focus-visible,
 .zoom-btn:focus-visible,
 .zoom-value:focus-visible {
   outline: 2px solid rgba(116, 220, 255, 0.55);

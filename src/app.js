@@ -5241,43 +5241,8 @@
     $('#winMin').addEventListener('click', () => bridge.minimize());
     $('#winMax').addEventListener('click', () => bridge.toggleMaximize());
     $('#winClose').addEventListener('click', () => bridge.close());
-    const winControls = document.querySelector('.win-controls');
-    if (winControls) {
-      const winButtons = [...winControls.querySelectorAll('.win-btn')];
-      const clearWinHover = () => {
-        winButtons.forEach((button) => button.classList.remove('is-pointer-hover'));
-      };
-      const updateWinHover = (event) => {
-        let hit = null;
-        for (const button of winButtons) {
-          const rect = button.getBoundingClientRect();
-          if (
-            event.clientX >= rect.left
-            && event.clientX <= rect.right
-            && event.clientY >= rect.top
-            && event.clientY <= rect.bottom
-          ) {
-            hit = button;
-            break;
-          }
-        }
-        winButtons.forEach((button) => button.classList.toggle('is-pointer-hover', button === hit));
-      };
-      winControls.addEventListener('pointermove', updateWinHover, { passive: true });
-      winControls.addEventListener('pointerleave', clearWinHover);
-      window.addEventListener('blur', clearWinHover);
-      winControls.addEventListener('click', (event) => {
-        if (event.target.closest('.win-btn')) return;
-        const buttons = [...winControls.querySelectorAll('.win-btn')];
-        let picked = buttons[0];
-        for (const button of buttons) {
-          if (event.clientX >= button.getBoundingClientRect().left) picked = button;
-        }
-        if (picked) picked.click();
-      });
-    }
     $('.topbar').addEventListener('dblclick', (event) => {
-      if (event.target.closest('button, input, .search')) return;
+      if (event.target.closest('button, input, .search, .win-controls')) return;
       bridge.toggleMaximize();
     });
     bridge.onWindowState((windowState) => {

@@ -50,7 +50,7 @@ Online playback respects each platform's account, membership, copyright and regi
 Download the latest Windows x64 portable build from [Releases](https://github.com/qianqu99/qianqu/releases/latest):
 
 ```text
-qianqu-v2.0.1-win32-x64.zip
+qianqu-v2.0.2-win32-x64.zip
 ```
 
 Unzip and run `qianqu.exe`. No installer is required.

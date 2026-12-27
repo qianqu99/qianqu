@@ -5,8 +5,8 @@ abstract: "A Windows Electron player for local music and video, Bilibili favorit
 authors:
   - family-names: qianqu
     given-names: qianqu
-version: 2.0.1
-date-released: 2026-11-28
+version: 2.0.2
+date-released: 2026-12-27
 url: "https://github.com/qianqu99/qianqu"
 repository-code: "https://github.com/qianqu99/qianqu"
 license: MIT
