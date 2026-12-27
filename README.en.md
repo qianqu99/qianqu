@@ -55,6 +55,10 @@ qianqu-v2.0.1-win32-x64.zip
 
 Unzip and run `qianqu.exe`. No installer is required.
 
+## Library navigation
+
+Press **Ctrl+K** to search your local library and saved online tracks (on the Network page it focuses platform search). Larger collections display 48 tracks per page. Use the arrows or page selector to browse; playback still uses the full filtered collection.
+
 ## Development
 
 Requirements: Node.js 20+ and npm.

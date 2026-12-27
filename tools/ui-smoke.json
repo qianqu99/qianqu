@@ -1,0 +1,15 @@
+{
+  "steps": [
+    {"name":"home","js":"!!document.querySelector('.start-guide [data-action=go-network]') && !!document.querySelector('#searchInput')"},
+    {"name":"seed","js":"(() => {const w=window.__whale; const rows=Array.from({length:105},(_,i)=>({id:'t'+i,path:'fixture/'+i+'.mp3',title:'曲目'+i,artist:i===92?'独有歌手':'测试',isVideo:i===104,addedAt:105-i})); w.mergeTracks(rows); w.state.favorites=['t0']; w.state.playlists=[{id:'demo',name:'演示',trackIds:['t0','t104']}]; const old=w.state.tracks[0]; const counts=w.mergeTracks([{...old,id:'new',title:'刷新曲目'}]); w.switchView('playlist','demo'); return counts.updated===1 && w.state.tracks[0]===old && w.ui.currentList.join(',')==='t0,t104' && document.querySelector('.card-title').textContent==='刷新曲目'})()"},
+    {"name":"grid","js":"(() => {const w=window.__whale;w.switchView('library');return w.ui.currentList.length===105 && document.querySelectorAll('.track-card').length===48 && document.querySelector('[data-action=page-prev]').disabled})()"},
+    {"name":"next-list","js":"(() => {document.querySelector('[data-action=page-next]').click(); document.querySelector('[data-layout=list]').click();return document.querySelector('.idx-num').textContent==='49' && document.querySelectorAll('.list-row').length===48})()"},
+    {"name":"last-page","js":"(() => {const select=document.querySelector('#trackPage');select.value='2';select.dispatchEvent(new Event('change',{bubbles:true}));return document.querySelectorAll('.list-row').length===9 && document.querySelector('[data-action=page-next]').disabled && document.activeElement.id==='trackPage'})()"},
+    {"name":"filter","js":"(() => {document.querySelector('[data-filter=video]').click(); return window.__whale.ui.currentList.join()==='t104' && !document.querySelector('#trackPage')})()"},
+    {"name":"favorites","js":"(() => {document.querySelector('[data-filter=fav]').click();return document.querySelector('.list-title').textContent==='刷新曲目'})()"},
+    {"name":"shortcut","js":"(() => {document.dispatchEvent(new KeyboardEvent('keydown',{key:'k',ctrlKey:true,bubbles:true}));return document.activeElement.id==='searchInput'})()"},
+    {"name":"composition","js":"(async () => {const el=document.querySelector('#searchInput');el.dispatchEvent(new CompositionEvent('compositionstart'));el.value='du';el.dispatchEvent(new Event('input'));await new Promise(resolve=>setTimeout(resolve,180));return window.__whale.ui.query===''})()"},
+    {"name":"commit-search","js":"(() => {const el=document.querySelector('#searchInput');el.value='独有歌手';el.dispatchEvent(new CompositionEvent('compositionend'));return window.__whale.ui.currentList.join()==='t92' && document.querySelector('#viewLabel').textContent==='曲库搜索'})()"},
+    {"name":"empty-clear","js":"(() => {const el=document.querySelector('#searchInput');el.value='不存在的歌曲';el.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}));const empty=!!document.querySelector('.empty');document.querySelector('#searchClear').click();return empty && document.activeElement===el && window.__whale.ui.query==='' && window.__whale.ui.currentList.join()==='t0'})()"}
+  ]
+}

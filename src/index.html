@@ -119,9 +119,15 @@
     <main class="main">
       <header class="topbar">
         <div class="topbar-left">
-          <div class="window-title">qianqu <span>播放器</span></div>
+          <div class="window-title">qianqu <span aria-hidden="true">/</span> <span id="viewLabel">发现音乐</span></div>
         </div>
         <div class="topbar-right">
+          <div class="search" id="searchWrap" role="search" aria-label="我的曲库">
+            <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg>
+            <input id="searchInput" type="text" aria-label="搜索曲库" placeholder="搜索曲名、歌手或专辑" autocomplete="off" spellcheck="false">
+            <kbd aria-hidden="true">Ctrl K</kbd>
+            <button class="search-clear" id="searchClear" aria-label="清空搜索"><svg class="icon"><use href="#i-close"></use></svg></button>
+          </div>
           <span class="win-divider" aria-hidden="true"></span>
           <div class="win-controls">
             <button class="win-btn" id="winMin" title="最小化 (Ctrl+M)" aria-label="最小化"><svg class="icon"><use href="#i-min"></use></svg></button>

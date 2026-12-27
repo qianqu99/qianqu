@@ -210,6 +210,19 @@ qianqu/
 
 更详细的数据流和协议说明见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
 
+## 曲库操作
+
+- 顶栏搜索会查找本地及已保存的在线曲目。按 **Ctrl+K** 聚焦搜索框；在网络音乐页则聚焦平台搜索。中文输入法确认候选词后才刷新结果。
+- 超过 48 首时，曲目区顶部会出现分页栏。用箭头翻页，或直接选择页码。**播放全部**、随机播放和逐首切歌使用整份筛选结果，不受当前页限制。
+- 开发者可使用 `tools/ui-smoke.json` 回归测试曲库视图。测试使用独立配置目录，不应指向日常使用的曲库：
+
+```bash
+WHALE_DEBUG=1 WHALE_SMOKE_DIR="$PWD/work/ui-check" \
+  WHALE_SMOKE_SCENARIO="$PWD/tools/ui-smoke.json" npm run smoke
+```
+
+每一步应在 `work/ui-check/smoke.log` 中输出 `SMOKE_STEP … true`；检查当次日志，不要只看程序退出码。
+
 ## 开发
 
 需要 Node.js 20+ 和 npm。命令使用 bash / Git Bash / WSL 写法：

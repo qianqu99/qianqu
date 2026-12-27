@@ -41,6 +41,9 @@
     kugou: { id: 'kugou', name: '酷狗音乐', short: '酷狗', color: '#20a0ff' },
   };
 
+  // Only tracks are persisted. Rebuild this lookup whenever the library is replaced.
+  const localById = new Map();
+  const TRACKS_PER_PAGE = 48;
   const state = {
     version: 1,
     tracks: [],
@@ -73,6 +76,7 @@
     queueIndex: -1,
     queueOrigin: '',
     currentList: [],
+    trackPage: 0,
     currentOrigin: '音乐库',
     recentOrigin: '',
     lyrics: [],
@@ -259,8 +263,16 @@
     return index >= 0 ? name.slice(index + 1).toLowerCase() : '';
   }
 
+  function replaceLocalTracks(tracks) {
+    state.tracks = tracks;
+    localById.clear();
+    for (const track of tracks) {
+      if (!localById.has(track.id)) localById.set(track.id, track);
+    }
+  }
+
   function getTrack(id) {
-    return state.tracks.find((track) => track.id === id) || ui.remoteTracks.get(id) || null;
+    return localById.get(id) || ui.remoteTracks.get(id) || null;
   }
 
   function savedBiliTracks() {
@@ -383,7 +395,7 @@
   function normalizeLoadedState(raw) {
     if (!raw || typeof raw !== 'object') return;
     if (Array.isArray(raw.tracks)) {
-      state.tracks = raw.tracks.filter((track) => track && typeof track.path === 'string');
+      replaceLocalTracks(raw.tracks.filter((track) => track && typeof track.path === 'string'));
     }
     if (Array.isArray(raw.biliTracks)) {
       hydrateBiliTracks(raw.biliTracks);
@@ -492,16 +504,16 @@
       </article>`;
   }
 
-  function trackList(tracks) {
+  function trackList(tracks, start = 0) {
     const rows = tracks.map((track, index) => {
       const current = ui.current?.id === track.id;
       return `
         <div class="list-row ${current ? 'is-current' : ''}" data-track-id="${esc(track.id)}" data-action="play" data-id="${esc(track.id)}">
-          <div class="list-index"><span class="idx-num">${String(index + 1).padStart(2, '0')}</span><span class="idx-play">${icon('play')}</span></div>
+          <div class="list-index"><span class="idx-num">${String(start + index + 1).padStart(2, '0')}</span><span class="idx-play">${icon('play')}</span></div>
           <div class="list-title-cell">
             <div class="row-cover">${coverMarkup(track)}</div>
             <div class="list-text">
-              <span class="list-title" title="${esc(track.title)}">${current ? '<span class="current-dot"></span>' : ''}${esc(track.title)}</span>
+              <button class="list-title" data-action="play" data-id="${esc(track.id)}" title="${esc(track.title)}">${current ? '<span class="current-dot"></span>' : ''}${esc(track.title)}</button>
               <span class="list-artist">${esc(track.artist)}${track.missing ? ' · 文件丢失' : ''}</span>
             </div>
           </div>
@@ -561,7 +573,7 @@
     return `
       <div class="toolbar">
         <div class="chips">
-          ${chips ? chipDefs.map(([key, label]) => `<button class="chip ${state.settings.filter === key ? 'active' : ''}" data-filter="${key}">${label}</button>`).join('') : `<span class="page-sub">${count} 首曲目</span>`}
+          ${chips ? chipDefs.map(([key, label]) => `<button class="chip ${state.settings.filter === key ? 'active' : ''}" data-filter="${key}" aria-pressed="${state.settings.filter === key}">${label}</button>`).join('') : `<span class="page-sub">${count} 首曲目</span>`}
         </div>
         <div class="toolbar-right">
           <div class="select-wrap">
@@ -576,8 +588,8 @@
             <span class="select-caret">${icon('chevron-down')}</span>
           </div>
           <div class="view-toggle">
-            <button class="${state.settings.layout === 'grid' ? 'active' : ''}" data-layout="grid" aria-label="网格视图">${icon('grid')}</button>
-            <button class="${state.settings.layout === 'list' ? 'active' : ''}" data-layout="list" aria-label="列表视图">${icon('list')}</button>
+            <button class="${state.settings.layout === 'grid' ? 'active' : ''}" data-layout="grid" aria-pressed="${state.settings.layout === 'grid'}" aria-label="网格视图">${icon('grid')}</button>
+            <button class="${state.settings.layout === 'list' ? 'active' : ''}" data-layout="list" aria-pressed="${state.settings.layout === 'list'}" aria-label="列表视图">${icon('list')}</button>
           </div>
         </div>
       </div>`;
@@ -590,7 +602,21 @@
 
   function renderTracks(list) {
     if (!list.length) return '';
-    return state.settings.layout === 'list' ? trackList(list) : `<div class="track-grid">${list.map(trackCard).join('')}</div>`;
+    const pages = Math.ceil(list.length / TRACKS_PER_PAGE);
+    ui.trackPage = Math.max(0, Math.min(ui.trackPage, pages - 1));
+    const start = ui.trackPage * TRACKS_PER_PAGE;
+    const visible = list.slice(start, start + TRACKS_PER_PAGE);
+    const pager = pages > 1 ? `
+      <nav class="track-pager" aria-label="曲目分页">
+        <span>显示 <b>${start + 1}–${start + visible.length}</b> / ${list.length} 首</span>
+        <div class="pager-controls">
+          <button data-action="page-prev" aria-label="上一页" ${start ? '' : 'disabled'}>${icon('chevron-left')}</button>
+          <select aria-label="跳至曲目页" id="trackPage">${Array.from({ length: pages }, (_, i) =>
+            `<option value="${i}" ${i === ui.trackPage ? 'selected' : ''}>第 ${i + 1} / ${pages} 页</option>`).join('')}</select>
+          <button data-action="page-next" aria-label="下一页" ${ui.trackPage + 1 < pages ? '' : 'disabled'}>${icon('chevron-right')}</button>
+        </div>
+      </nav>` : '';
+    return pager + (state.settings.layout === 'list' ? trackList(visible, start) : `<div class="track-grid">${visible.map(trackCard).join('')}</div>`);
   }
 
   /* ------------------------------------------------------------------ */
@@ -631,15 +657,12 @@
       </section>`;
 
     if (!state.tracks.length) {
-      html += emptyState({
-        iconName: 'wave',
-        title: '这里还很安静',
-        text: '拖入文件或文件夹，也可以从电脑里慢慢挑选。<br>支持 MP3、FLAC、WAV、M4A、OGG、MP4、WebM、MOV 等常见格式。',
-        actions: [
-          { label: '添加文件', action: 'add-files', icon: 'plus' },
-          { label: '添加文件夹', action: 'add-folder', icon: 'folder' },
-        ],
-      });
+      html += `
+        <section class="start-guide" aria-label="入门指南">
+          <div class="guide-lead"><div class="eyebrow">QUICK START</div><h2>从这里开始</h2></div>
+          <div class="guide-item"><i>${icon('folder')}</i><div><strong>拖入你的音乐</strong><p>文件或整个文件夹都可以，无需移动原文件。</p></div></div>
+          <button class="guide-item" data-action="go-network"><i>${icon('globe')}</i><span><strong>浏览网络音乐</strong><small>切换平台，搜索歌曲或导入歌单。</small></span>${icon('chevron-right')}</button>
+        </section>`;
       return html;
     }
 
@@ -768,7 +791,7 @@
         ],
       });
     } else {
-      html += `<div class="toolbar"><div class="chips"><span class="page-sub">${list.length} 首曲目</span></div><div class="toolbar-right"><div class="view-toggle"><button class="${state.settings.layout === 'grid' ? 'active' : ''}" data-layout="grid" aria-label="网格视图">${icon('grid')}</button><button class="${state.settings.layout === 'list' ? 'active' : ''}" data-layout="list" aria-label="列表视图">${icon('list')}</button></div></div></div>`;
+      html += `<div class="toolbar"><div class="chips"><span class="page-sub">${list.length} 首曲目</span></div><div class="toolbar-right"><div class="view-toggle"><button class="${state.settings.layout === 'grid' ? 'active' : ''}" data-layout="grid" aria-pressed="${state.settings.layout === 'grid'}" aria-label="网格视图">${icon('grid')}</button><button class="${state.settings.layout === 'list' ? 'active' : ''}" data-layout="list" aria-pressed="${state.settings.layout === 'list'}" aria-label="列表视图">${icon('list')}</button></div></div></div>`;
       html += renderTracks(list);
     }
     return html;
@@ -2013,7 +2036,7 @@
         actions: [{ label: '去音乐库', action: 'go-library', icon: 'library' }],
       });
     } else {
-      html += `<div class="toolbar"><div class="chips"><span class="page-sub">${tracks.length} 首曲目</span></div><div class="toolbar-right"><div class="view-toggle"><button class="${state.settings.layout === 'grid' ? 'active' : ''}" data-layout="grid" aria-label="网格视图">${icon('grid')}</button><button class="${state.settings.layout === 'list' ? 'active' : ''}" data-layout="list" aria-label="列表视图">${icon('list')}</button></div></div></div>`;
+      html += `<div class="toolbar"><div class="chips"><span class="page-sub">${tracks.length} 首曲目</span></div><div class="toolbar-right"><div class="view-toggle"><button class="${state.settings.layout === 'grid' ? 'active' : ''}" data-layout="grid" aria-pressed="${state.settings.layout === 'grid'}" aria-label="网格视图">${icon('grid')}</button><button class="${state.settings.layout === 'list' ? 'active' : ''}" data-layout="list" aria-pressed="${state.settings.layout === 'list'}" aria-label="列表视图">${icon('list')}</button></div></div></div>`;
       html += renderTracks(tracks);
     }
     return html;
@@ -2025,7 +2048,6 @@
 
   function render() {
     const previousScroll = viewScroll.scrollTop;
-    updateSidebar();
 
     let html;
     if (ui.query) {
@@ -2059,11 +2081,12 @@
     viewScroll.scrollTop = ui.resetScroll ? 0 : previousScroll;
     ui.resetScroll = false;
     updateSidebar();
-    refreshCurrentMarkers();
   }
 
   function updateSidebar() {
     const activeName = ui.query ? '' : ui.view.name;
+    const labels = { home: '发现音乐', library: '音乐库', network: '网络音乐', videos: '视频', recent: '最近播放', favorites: '我的收藏' };
+    $('#viewLabel').textContent = ui.query ? '曲库搜索' : labels[activeName] || getPlaylist(ui.view.id)?.name || '歌单';
     $$('.nav-item').forEach((item) => {
       item.classList.toggle('active', item.dataset.nav === activeName);
     });
@@ -2097,6 +2120,7 @@
 
   function switchView(name, id = null) {
     if (stage.classList.contains('open')) closeStage();
+    ui.trackPage = 0;
     ui.view = { name, id };
     ui.query = '';
     if (searchInput) searchInput.value = '';
@@ -4122,6 +4146,7 @@
   /* ------------------------------------------------------------------ */
 
   function renderQueue() {
+    if (!queuePanel.classList.contains('open')) return;
     const list = $('#queueList');
     $('#queueOrigin').textContent = ui.queueOrigin || '还未开始播放';
     if (!ui.queue.length) {
@@ -4902,7 +4927,7 @@
       state.onlineTracks = state.onlineTracks.filter((item) => item.id !== track.id);
       ui.remoteTracks.delete(track.id);
     } else {
-      state.tracks = state.tracks.filter((item) => item.id !== track.id);
+      replaceLocalTracks(state.tracks.filter((item) => item.id !== track.id));
     }
     state.favorites = state.favorites.filter((id) => id !== track.id);
     state.recent = state.recent.filter((id) => id !== track.id);
@@ -4931,14 +4956,22 @@
   function mergeTracks(incoming) {
     let added = 0;
     let updated = 0;
+    const byPath = new Map();
+    for (const track of state.tracks) {
+      if (!byPath.has(track.path)) byPath.set(track.path, track);
+    }
     for (const track of incoming) {
       if (!track || !track.path) continue;
-      const existing = state.tracks.find((item) => item.path === track.path);
+      const existing = byPath.get(track.path);
       if (existing) {
-        Object.assign(existing, track, { addedAt: existing.addedAt || track.addedAt });
+        Object.assign(existing, track, { id: existing.id || track.id, addedAt: existing.addedAt || track.addedAt });
+        delete existing.missing;
+        if (!localById.has(existing.id)) localById.set(existing.id, existing);
         updated += 1;
       } else {
         state.tracks.push(track);
+        byPath.set(track.path, track);
+        if (!localById.has(track.id)) localById.set(track.id, track);
         added += 1;
       }
     }
@@ -5028,6 +5061,10 @@
       showTrackMenu(track, rect.right - 6, rect.bottom + 6, playlistId);
       return;
     }
+    if (action === 'page-prev' || action === 'page-next') {
+      changeTrackPage(ui.trackPage + (action === 'page-prev' ? -1 : 1), `[data-action="${action}"]:not(:disabled)`);
+      return;
+    }
     if (action === 'play-all') {
       playAll(ui.currentList.map(getTrack).filter(Boolean));
     } else if (action === 'shuffle-all') {
@@ -5111,8 +5148,21 @@
     }
   }
 
+  function changeTrackPage(page, focus = '#trackPage') {
+    ui.trackPage = page;
+    ui.resetScroll = true;
+    render();
+    (viewRoot.querySelector(focus) || $('#trackPage'))?.focus({ preventScroll: true });
+  }
+
   function onViewChange(event) {
+    if (event.target.id === 'trackPage') {
+      changeTrackPage(Number(event.target.value));
+      return;
+    }
     if (event.target.id === 'sortSelect') {
+      ui.trackPage = 0;
+      ui.resetScroll = true;
       state.settings.sort = event.target.value;
       scheduleSave();
       render();
@@ -5120,6 +5170,8 @@
   }
 
   function clearSearch() {
+    ui.trackPage = 0;
+    ui.resetScroll = true;
     ui.query = '';
     if (searchInput) searchInput.value = '';
     searchWrap?.classList.remove('has-value');
@@ -5167,6 +5219,8 @@
     viewRoot.addEventListener('click', (event) => {
       const chip = event.target.closest('[data-filter]');
       if (chip) {
+        ui.trackPage = 0;
+        ui.resetScroll = true;
         state.settings.filter = chip.dataset.filter;
         scheduleSave();
         render();
@@ -5209,8 +5263,8 @@
         }
         winButtons.forEach((button) => button.classList.toggle('is-pointer-hover', button === hit));
       };
-      document.addEventListener('pointermove', updateWinHover, { passive: true });
-      document.addEventListener('mouseleave', clearWinHover);
+      winControls.addEventListener('pointermove', updateWinHover, { passive: true });
+      winControls.addEventListener('pointerleave', clearWinHover);
       window.addEventListener('blur', clearWinHover);
       winControls.addEventListener('click', (event) => {
         if (event.target.closest('.win-btn')) return;
@@ -5223,7 +5277,7 @@
       });
     }
     $('.topbar').addEventListener('dblclick', (event) => {
-      if (event.target.closest('button, input')) return;
+      if (event.target.closest('button, input, .search')) return;
       bridge.toggleMaximize();
     });
     bridge.onWindowState((windowState) => {
@@ -5287,23 +5341,37 @@
     let timer = null;
     const applySearch = () => {
       clearTimeout(timer);
-      ui.query = searchInput.value.trim();
-      viewScroll.scrollTop = 0;
+      const query = searchInput.value.trim();
+      if (query === ui.query) return;
+      ui.query = query;
+      ui.trackPage = 0;
+      ui.resetScroll = true;
       render();
     };
-    searchInput.addEventListener('input', () => {
+    let composing = false;
+    searchInput.addEventListener('compositionstart', () => {
+      composing = true;
+      clearTimeout(timer);
+    });
+    searchInput.addEventListener('compositionend', () => {
+      composing = false;
+      applySearch();
+    });
+    searchInput.addEventListener('input', (event) => {
       const value = searchInput.value;
       searchWrap.classList.toggle('has-value', Boolean(value));
       clearTimeout(timer);
-      timer = setTimeout(applySearch, 120);
+      if (!composing && !event.isComposing) timer = setTimeout(applySearch, 120);
     });
     searchInput.addEventListener('keydown', (event) => {
+      if (composing || event.isComposing) { event.stopPropagation(); return; }
       if (event.key === 'Enter') {
         event.preventDefault();
         applySearch();
         return;
       }
       if (event.key === 'Escape') {
+        event.stopPropagation();
         clearSearch();
         searchInput.blur();
       }
@@ -5320,10 +5388,11 @@
       if (event.target.closest('#searchClear')) return;
       searchInput.focus();
     });
-    $('#searchClear').addEventListener('click', clearSearch);
+    $('#searchClear').addEventListener('click', () => { clearSearch(); searchInput.focus(); });
     document.addEventListener('keydown', (event) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault();
+        if (modalRoot.classList.contains('open') || stage.classList.contains('open') || ui.immerseOpen || queuePanel.classList.contains('open')) return;
         const netInput = ui.view.name === 'network' && !ui.query ? $('#netQuery') : null;
         if (netInput) {
           netInput.focus();
@@ -5365,6 +5434,7 @@
         return;
       }
       if (mod && event.key.toLowerCase() === 'k') return;
+      if (event.code === 'Space' && event.target.closest?.('button')) return;
       if (event.code === 'Space') {
         event.preventDefault();
         togglePlay();
