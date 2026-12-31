@@ -2586,19 +2586,38 @@ function loadWindowBounds() {
   return null;
 }
 
+let windowBoundsTimer = null;
+
+function writeWindowBoundsPayload() {
+  if (!mainWindow || mainWindow.isDestroyed() || mainWindow.isMinimized()) return null;
+  const bounds = mainWindow.isMaximized()
+    ? mainWindow.getNormalBounds()
+    : mainWindow.getBounds();
+  return JSON.stringify({ ...bounds, maximized: mainWindow.isMaximized() });
+}
+
 function saveWindowBounds() {
-  if (!mainWindow || mainWindow.isDestroyed() || mainWindow.isMinimized()) return;
+  if (windowBoundsTimer) {
+    clearTimeout(windowBoundsTimer);
+    windowBoundsTimer = null;
+  }
   try {
-    const bounds = mainWindow.isMaximized()
-      ? mainWindow.getNormalBounds()
-      : mainWindow.getBounds();
-    fs.writeFileSync(
-      path.join(app.getPath('userData'), 'window.json'),
-      JSON.stringify({ ...bounds, maximized: mainWindow.isMaximized() }),
-    );
+    const payload = writeWindowBoundsPayload();
+    if (!payload) return;
+    fs.writeFileSync(path.join(app.getPath('userData'), 'window.json'), payload);
   } catch {
     /* Non-critical. */
   }
+}
+
+function scheduleSaveWindowBounds() {
+  if (windowBoundsTimer) clearTimeout(windowBoundsTimer);
+  windowBoundsTimer = setTimeout(() => {
+    windowBoundsTimer = null;
+    const payload = writeWindowBoundsPayload();
+    if (!payload) return;
+    fsp.writeFile(path.join(app.getPath('userData'), 'window.json'), payload).catch(() => {});
+  }, 240);
 }
 
 function broadcastWindowState() {
@@ -2639,8 +2658,8 @@ function createWindow() {
   if (saved?.maximized) mainWindow.maximize();
   mainWindow.loadFile(path.join(__dirname, 'src', 'index.html'));
   mainWindow.once('ready-to-show', () => mainWindow.show());
-  mainWindow.on('resize', saveWindowBounds);
-  mainWindow.on('move', saveWindowBounds);
+  mainWindow.on('resize', scheduleSaveWindowBounds);
+  mainWindow.on('move', scheduleSaveWindowBounds);
   mainWindow.on('maximize', broadcastWindowState);
   mainWindow.on('unmaximize', broadcastWindowState);
   mainWindow.on('enter-full-screen', broadcastWindowState);
@@ -2927,12 +2946,33 @@ function registerIpc() {
     }
   });
 
+  let pendingStateSave = null;
+  let stateSaveRunning = false;
+  async function flushStateSave() {
+    if (stateSaveRunning) return true;
+    stateSaveRunning = true;
+    let ok = true;
+    try {
+      while (pendingStateSave !== null) {
+        const serialized = pendingStateSave;
+        pendingStateSave = null;
+        const tmp = `${stateFile}.tmp`;
+        await fsp.writeFile(tmp, serialized, 'utf8');
+        await fsp.rename(tmp, stateFile);
+      }
+    } catch (error) {
+      ok = false;
+      recordLog('Unable to save library', error);
+    } finally {
+      stateSaveRunning = false;
+    }
+    return ok;
+  }
+
   ipcMain.handle('state:save', async (_event, data) => {
     try {
-      const tmp = `${stateFile}.tmp`;
-      await fsp.writeFile(tmp, JSON.stringify(data), 'utf8');
-      await fsp.rename(tmp, stateFile);
-      return true;
+      pendingStateSave = JSON.stringify(data);
+      return await flushStateSave();
     } catch (error) {
       recordLog('Unable to save library', error);
       return false;

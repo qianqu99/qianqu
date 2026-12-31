@@ -95,43 +95,49 @@ body {
 .ambient::after {
   content: "";
   position: absolute;
-  width: 420px;
-  height: 420px;
-  right: -110px;
-  top: -150px;
+  width: 520px;
+  height: 520px;
+  right: -140px;
+  top: -180px;
   border-radius: 50%;
-  background: hsla(350, 100%, 83%, 0.35);
-  filter: blur(82px);
+  background: radial-gradient(circle, hsla(350, 100%, 83%, 0.34), transparent 68%);
+  filter: none;
   pointer-events: none;
 }
 
+.blob {
+  filter: none;
+  animation: none;
+  will-change: auto;
+}
+
 .blob-a {
-  background: hsl(168 70% 74%);
-  opacity: 0.24;
+  background: radial-gradient(circle, hsla(168, 70%, 74%, 0.42), transparent 68%);
+  opacity: 0.72;
 }
 
 .blob-b {
-  background: hsl(350 100% 82%);
-  opacity: 0.22;
+  background: radial-gradient(circle, hsla(350, 100%, 82%, 0.38), transparent 68%);
+  opacity: 0.68;
 }
 
 .blob-c {
-  background: hsl(252 80% 80%);
-  opacity: 0.18;
+  background: radial-gradient(circle, hsla(252, 80%, 80%, 0.32), transparent 68%);
+  opacity: 0.62;
 }
 
 .grain {
-  opacity: 0.05;
-  mix-blend-mode: multiply;
+  opacity: 0.04;
+  mix-blend-mode: normal;
 }
 
 /* ---------- Sidebar ---------- */
 
 .sidebar {
   border-right: 1px solid var(--line);
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.86), rgba(250, 255, 253, 0.7));
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.88), rgba(250, 255, 253, 0.76));
   box-shadow: 12px 0 42px hsla(168, 32%, 24%, 0.04);
-  backdrop-filter: blur(22px) saturate(1.08);
+  backdrop-filter: blur(12px) saturate(1.06);
   overflow-x: hidden;
   overflow-y: auto;
   scrollbar-width: thin;
@@ -627,6 +633,7 @@ body {
 }
 
 .hero-portrait {
+  filter: none;
   box-shadow:
     0 18px 44px hsla(345, 36%, 45%, 0.2),
     0 0 0 1px hsla(20, 55%, 88%, 0.8);
@@ -772,6 +779,7 @@ body {
   background: hsla(168, 60%, 92%, 0.92);
   color: hsl(170 42% 24%);
   box-shadow: 0 4px 10px hsla(168, 40%, 30%, 0.12);
+  backdrop-filter: none;
 }
 
 .card-badge.bili {
@@ -784,12 +792,14 @@ body {
   color: var(--text);
   border-radius: 999px;
   box-shadow: 0 3px 10px hsla(168, 30%, 24%, 0.12);
+  backdrop-filter: none;
 }
 
 .card-more {
   background: rgba(255, 253, 251, 0.9);
   color: var(--muted);
   border-radius: 50%;
+  backdrop-filter: none;
 }
 
 .card-more:hover {
@@ -1249,6 +1259,7 @@ body {
   background: hsla(168, 65%, 90%, 0.94);
   color: hsl(170 42% 24%);
   border-radius: 6px;
+  backdrop-filter: none;
 }
 
 .network-info strong {
@@ -1385,9 +1396,9 @@ body {
 
 .playerbar {
   border-top: 1px solid var(--line);
-  background: rgba(255, 253, 251, 0.9);
+  background: rgba(255, 253, 251, 0.92);
   box-shadow: 0 -16px 44px hsla(168, 32%, 24%, 0.08);
-  backdrop-filter: blur(24px) saturate(1.08);
+  backdrop-filter: blur(12px) saturate(1.06);
 }
 
 .playerbar::before {
@@ -1405,7 +1416,8 @@ body {
 }
 
 .mini-eq {
-  background: rgba(255, 253, 251, 0.9);
+  background: rgba(255, 253, 251, 0.92);
+  backdrop-filter: none;
 }
 
 .mini-eq i {
@@ -1487,6 +1499,11 @@ body {
 
 .vol-fill {
   background: var(--grad-mint);
+}
+
+.vol-fill::after {
+  background: #fff;
+  box-shadow: 0 0 0 2.5px hsla(168, 60%, 52%, 0.25), 0 2px 6px hsla(168, 30%, 24%, 0.2);
 }
 
 .text-btn {
@@ -1971,4 +1988,170 @@ button.guide-item > .icon { width: 15px; height: 15px; margin-left: auto; flex: 
 @media (max-width: 1100px) {
   .start-guide { grid-template-columns: 1fr 1fr; }
   .guide-lead { grid-column: 1 / -1; }
+}
+
+/* ---------- Fluidity & tactile button response ---------- */
+
+:root {
+  --press-bg: hsl(168 48% 85%);
+}
+
+.view-scroll,
+.track-card,
+.list-row,
+.network-row,
+.queue-row {
+  contain: layout style;
+}
+
+.card-cover img {
+  transition: transform 0.24s var(--ease);
+}
+
+button:focus-visible,
+[role="slider"]:focus-visible,
+input:focus-visible {
+  outline: 2px solid #277b70;
+  outline-offset: 2px;
+}
+
+.nav-item,
+.playlist-item,
+.icon-btn,
+.ghost-btn,
+.soft-btn,
+.round-play,
+.hero-play,
+.hero-ghost,
+.quick-card,
+.chip,
+.link-btn,
+.text-btn,
+.network-source,
+.network-mode,
+.network-go,
+.network-play,
+.network-fav,
+.network-open,
+.network-chip,
+.card-play,
+.card-more,
+.list-more,
+.mini-row,
+.queue-row,
+.ctx-item,
+.pick-row,
+.lyric-candidate,
+.bili-folder-pick,
+.search-clear,
+.guide-item,
+.pager-controls button {
+  transition-duration: 0.12s;
+}
+
+/* Immediate press-down feedback across all buttons and interactive controls */
+:is(
+  .nav-item,
+  .playlist-item,
+  .icon-btn,
+  .ghost-btn,
+  .soft-btn,
+  .chip,
+  .view-toggle button,
+  .link-btn,
+  .text-btn,
+  .network-source,
+  .network-mode:not(:disabled),
+  .network-fav,
+  .network-open,
+  .network-chip,
+  .list-more,
+  .mini-row,
+  .queue-row,
+  .q-remove,
+  .ctx-item,
+  .pick-row,
+  .lyric-candidate,
+  .search-clear,
+  button.guide-item,
+  .pager-controls button:not(:disabled)
+):active {
+  background: var(--press-bg);
+  transform: scale(0.97);
+  transition-duration: 0s;
+}
+
+:is(
+  .primary-btn,
+  .round-play,
+  .hero-play,
+  .network-go:not(:disabled),
+  .card-play,
+  .play-btn,
+  .network-play
+):active {
+  filter: brightness(0.96);
+  transform: scale(0.96);
+  transition-duration: 0s;
+}
+
+:is(
+  .hero-ghost,
+  .quick-card,
+  .mini-cover,
+  .card-more,
+  .bili-folder-pick
+):active {
+  transform: scale(0.98);
+  transition-duration: 0s;
+}
+
+.ctx-item.danger:active,
+.q-remove:active,
+.playlist-actions .icon-btn:active {
+  background: hsla(350, 92%, 88%, 0.96);
+}
+
+.network-fav.active:active {
+  background: hsla(350, 92%, 86%, 0.96);
+}
+
+:is(
+  .stage-head .icon-btn,
+  .stage-immerse,
+  .stage-actions .soft-btn,
+  .lyrics-sync button,
+  .ls-icon,
+  .ls-pill,
+  .ls-play,
+  .ls-theme-btn,
+  .video-cinema-exit
+):active {
+  transform: scale(0.95);
+  transition-duration: 0s;
+}
+
+.stage-head .icon-btn:active,
+.stage-actions .soft-btn:active {
+  background: hsla(168, 50%, 54%, 0.34);
+}
+
+.video-big-play:active {
+  transform: translate(-50%, -50%) scale(0.94);
+  transition-duration: 0s;
+}
+
+.list-row:active,
+.network-row:active {
+  transform: scale(0.996);
+  transition-duration: 0s;
+}
+
+.card-cover:active .card-play {
+  transform: scale(0.94);
+  transition-duration: 0s;
+}
+
+.network-row.skeleton-row:active {
+  transform: none;
 }

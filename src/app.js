@@ -21,6 +21,17 @@
   const toasts = $('#toasts');
   const scanBar = $('#scanBar');
   const dropOverlay = $('#dropOverlay');
+  const seekFill = $('#seekFill');
+  const seekKnob = $('#seekKnob');
+  const seekBuffer = $('#seekBuffer');
+  const timeCurEl = $('#timeCur');
+  const timeTotalEl = $('#timeTotal');
+  const volFill = $('#volFill');
+  const lsSeekFill = $('#lsSeekFill');
+  const lsSeekKnob = lsSeekFill?.nextElementSibling || null;
+  const lsCurEl = $('#lsCur');
+  const lsTotalEl = $('#lsTotal');
+  const lsCurrentEl = $('#lsCurrent');
 
   const collator = new Intl.Collator('zh-Hans-CN', { numeric: true, sensitivity: 'base' });
   const MEDIA_LABEL = { mp3: 'MP3', flac: 'FLAC', wav: 'WAV', m4a: 'M4A', aac: 'AAC', ogg: 'OGG', opus: 'OPUS', mp4: 'MP4', webm: 'WEBM', mov: 'MOV', mkv: 'MKV', m4v: 'M4V', ogv: 'OGV', aiff: 'AIFF', aif: 'AIFF', oga: 'OGG' };
@@ -88,6 +99,7 @@
     lyricsRawText: '',
     lyricsRawSource: '',
     lyricIndex: -1,
+    lyricLineEls: [],
     lyricsFor: null,
     lyricsToken: 0,
     remoteTracks: new Map(),
@@ -137,6 +149,8 @@
     immerseOpen: false,
     immerseLineKey: '',
     immerseLitCount: -1,
+    immerseCharEls: [],
+    immerseSeekDrag: null,
     immerseRaf: null,
     immerseParticles: [],
     immerseEnergy: 0,
@@ -150,12 +164,24 @@
     audioGraphFailed: false,
     seekDrag: null,
     volumeDrag: false,
+    applyingVolume: false,
     ticker: null,
     saveTimer: null,
     scanHideTimer: null,
     countedId: null,
     resetScroll: false,
     menuOpenAt: 0,
+    menuAnchor: null,
+    menuClosedAnchor: null,
+    menuClosedAt: 0,
+    lastTrackStartAt: 0,
+    lastProgress: {
+      fill: '',
+      timeCur: '',
+      timeTotal: '',
+      buffer: '',
+      mediaSessionAt: 0,
+    },
     lastViewScroll: 0,
   };
 
@@ -446,7 +472,8 @@
   function visibleLibraryTracks(mode = 'library') {
     if (mode === 'videos') return state.tracks.filter((track) => track.isVideo);
     if (mode === 'favorites') {
-      return [...state.tracks, ...savedNetworkTracks()].filter((track) => isFavorite(track.id));
+      const favSet = new Set(state.favorites);
+      return [...state.tracks, ...savedNetworkTracks()].filter((track) => favSet.has(track.id));
     }
     if (mode === 'recent') {
       return state.recent.map((id) => getTrack(id)).filter(Boolean);
@@ -455,9 +482,21 @@
     if (filter === 'audio') return state.tracks.filter((track) => !track.isVideo);
     if (filter === 'video') return state.tracks.filter((track) => track.isVideo);
     if (filter === 'fav') {
-      return [...state.tracks, ...savedNetworkTracks()].filter((track) => isFavorite(track.id));
+      const favSet = new Set(state.favorites);
+      return [...state.tracks, ...savedNetworkTracks()].filter((track) => favSet.has(track.id));
     }
     return state.tracks.slice();
+  }
+
+  function shuffleCopy(items) {
+    const copy = items.slice();
+    for (let i = copy.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const tmp = copy[i];
+      copy[i] = copy[j];
+      copy[j] = tmp;
+    }
+    return copy;
   }
 
   function sortTracks(tracks, mode = 'library') {
@@ -1360,6 +1399,11 @@
     if (!item) return;
     registerOnlineTracks(ui.online.items);
     if (ui.current?.id === id) {
+      if (ui.online.resolving.has(id) || ui.current.needsStream) {
+        toast('正在解析这首歌的音频，稍等一下', 'warn');
+        return;
+      }
+      if (performance.now() - ui.lastTrackStartAt < 400) return;
       togglePlay();
       return;
     }
@@ -1377,7 +1421,6 @@
       ui.remoteTracks.set(track.id, track);
     }
     toggleFavorite(track.id);
-    if (ui.view.name === 'network' && !ui.query) render();
   }
 
   function upsertOnlinePlaylist(providerId, title, sourceId, tracks) {
@@ -1982,18 +2025,17 @@
     if (!item) return;
     registerBiliTracks(ui.bili.items);
     if (ui.current?.id === id) {
-      if (ui.current.needsStream) {
+      if (ui.bili.resolving.has(id) || ui.current.needsStream) {
         toast('正在解析这首歌的音频，稍等一下喵', 'warn');
         return;
       }
+      if (performance.now() - ui.lastTrackStartAt < 400) return;
       togglePlay();
-      if (ui.view.name === 'network' && !ui.query) render();
       return;
     }
     const ids = ui.bili.items.map((entry) => entry.id).filter(Boolean);
     if (!ids.includes(id)) ids.unshift(id);
     playWithContext(ids, id, 'Bilibili 音乐');
-    if (ui.view.name === 'network' && !ui.query) render();
   }
 
   function renderPlaylistPage() {
@@ -2108,13 +2150,6 @@
           ${icon('disc')}<span>${esc(playlist.name)}</span><em>${playlist.trackIds.length}</em>
         </button>`).join('');
     }
-    $$('.playlist-item').forEach((item) => {
-      item.addEventListener('contextmenu', (event) => {
-        event.preventDefault();
-        const playlist = getPlaylist(item.dataset.playlist);
-        if (playlist) showPlaylistMenu(playlist, event.clientX, event.clientY);
-      });
-    });
     updateSidebar();
   }
 
@@ -2140,6 +2175,12 @@
         if (!current && dot) dot.remove();
       }
     });
+    $$('.network-row[data-net-id]').forEach((row) => {
+      const current = Boolean(ui.current && row.dataset.netId === ui.current.id);
+      row.classList.toggle('is-current', current);
+      const use = row.querySelector('.network-play use');
+      if (use) use.setAttribute('href', current && ui.playing ? '#i-pause' : '#i-play');
+    });
   }
 
   /* ------------------------------------------------------------------ */
@@ -2155,14 +2196,21 @@
   }
 
   function applyVolume() {
-    const volume = Math.min(1, Math.max(0, state.settings.volume));
-    for (const media of [audio, video]) {
-      media.volume = volume;
-      media.muted = Boolean(state.settings.muted);
+    if (ui.applyingVolume) return;
+    ui.applyingVolume = true;
+    try {
+      const volume = Math.min(1, Math.max(0, state.settings.volume));
+      const muted = Boolean(state.settings.muted);
+      for (const media of [audio, video]) {
+        if (Math.abs(media.volume - volume) > 0.001) media.volume = volume;
+        if (media.muted !== muted) media.muted = muted;
+      }
+      if (volFill) volFill.style.width = `${volume * 100}%`;
+      document.body.classList.toggle('is-muted', muted || volume === 0);
+      $('#btnMute').setAttribute('aria-label', muted ? '取消静音' : '静音');
+    } finally {
+      ui.applyingVolume = false;
     }
-    $('#volFill').style.width = `${volume * 100}%`;
-    document.body.classList.toggle('is-muted', Boolean(state.settings.muted) || volume === 0);
-    $('#btnMute').setAttribute('aria-label', state.settings.muted ? '取消静音' : '静音');
   }
 
   function applyRate() {
@@ -2254,13 +2302,18 @@
       return;
     }
     if (track.isRemote && track.needsStream && !track.url) {
+      if (ui.current?.id === track.id && (ui.bili.resolving.has(track.id) || ui.online.resolving.has(track.id))) {
+        return;
+      }
       const token = ++ui.playToken;
+      ui.lastTrackStartAt = performance.now();
       audio.pause();
       video.pause();
       ui.playing = false;
       ui.current = track;
       updatePlayerBar();
       updatePlayIcon();
+      refreshCurrentMarkers();
       toast(`正在解析「${track.title}」的音频…`);
       ensureRemoteStream(track)
         .then(() => {
@@ -2273,6 +2326,7 @@
     }
     ui.playToken += 1;
     const previousId = ui.current?.id;
+    if (previousId !== track.id) ui.lastTrackStartAt = performance.now();
     const media = track.isVideo ? video : audio;
     if (track.isVideo && ui.immerseOpen) closeLyricStage();
     ui.current = track;
@@ -2342,7 +2396,7 @@
       addFiles();
       return;
     }
-    const shuffled = state.tracks.slice().sort(() => Math.random() - 0.5);
+    const shuffled = shuffleCopy(state.tracks);
     ui.queue = shuffled.map((track) => track.id);
     ui.queueIndex = 0;
     ui.queueOrigin = '随便听听';
@@ -2361,7 +2415,7 @@
 
   function shuffleAll(list) {
     if (!list.length) return;
-    const shuffled = list.slice().sort(() => Math.random() - 0.5);
+    const shuffled = shuffleCopy(list);
     state.settings.shuffle = true;
     applyShuffle();
     ui.queue = shuffled.map((track) => track.id);
@@ -2474,28 +2528,51 @@
     ui.ticker = null;
   }
 
-  function updateProgress() {
+  function updateProgress(forceMediaSession = false) {
     const media = currentMedia();
     const duration = Number.isFinite(media.duration) && media.duration > 0 ? media.duration : (ui.current?.duration || 0);
     const current = Number.isFinite(media.currentTime) ? media.currentTime : 0;
     const fraction = duration ? Math.min(1, current / duration) : 0;
     const displayFraction = ui.seekDrag ?? fraction;
-    $('#seekFill').style.width = `${displayFraction * 100}%`;
-    $('#seekKnob').style.left = `${displayFraction * 100}%`;
-    $('#timeCur').textContent = fmtTime(ui.seekDrag != null ? ui.seekDrag * duration : current);
-    $('#timeTotal').textContent = fmtTime(duration || ui.current?.duration || 0);
-    if (ui.immerseOpen) updateImmersiveProgress(ui.seekDrag != null ? ui.seekDrag * duration : current);
+    const fillPct = `${(displayFraction * 100).toFixed(2)}%`;
+    if (fillPct !== ui.lastProgress.fill) {
+      ui.lastProgress.fill = fillPct;
+      if (seekFill) seekFill.style.width = fillPct;
+      if (seekKnob) seekKnob.style.left = fillPct;
+    }
+    const displayTime = ui.seekDrag != null ? ui.seekDrag * duration : current;
+    const curText = fmtTime(displayTime);
+    if (curText !== ui.lastProgress.timeCur) {
+      ui.lastProgress.timeCur = curText;
+      if (timeCurEl) timeCurEl.textContent = curText;
+    }
+    const totalText = fmtTime(duration || ui.current?.duration || 0);
+    if (totalText !== ui.lastProgress.timeTotal) {
+      ui.lastProgress.timeTotal = totalText;
+      if (timeTotalEl) timeTotalEl.textContent = totalText;
+    }
+    if (ui.immerseOpen) updateImmersiveProgress(ui.immerseSeekDrag != null ? ui.immerseSeekDrag * duration : displayTime);
 
     try {
-      if (media.buffered.length && duration) {
-        const end = media.buffered.end(media.buffered.length - 1);
-        $('#seekBuffer').style.width = `${Math.min(100, (end / duration) * 100)}%`;
+      const bufPct = media.buffered.length && duration
+        ? `${Math.min(100, (media.buffered.end(media.buffered.length - 1) / duration) * 100).toFixed(1)}%`
+        : '0%';
+      if (bufPct !== ui.lastProgress.buffer) {
+        ui.lastProgress.buffer = bufPct;
+        if (seekBuffer) seekBuffer.style.width = bufPct;
       }
     } catch {
       /* buffered ranges can be transiently unavailable */
     }
 
-    if ('mediaSession' in navigator && duration > 0 && !ui.seekDrag) {
+    const now = performance.now();
+    if (
+      'mediaSession' in navigator
+      && duration > 0
+      && ui.seekDrag == null
+      && (forceMediaSession || now - ui.lastProgress.mediaSessionAt >= 1000)
+    ) {
+      ui.lastProgress.mediaSessionAt = now;
       try {
         navigator.mediaSession.setPositionState({
           duration,
@@ -2930,6 +3007,7 @@
       $('#lyricsSource').textContent = source || '歌词';
       lyricsEl.classList.remove('plain');
       lyricsEl.innerHTML = timed.map((line, index) => lyricLineMarkup(line, index)).join('');
+      ui.lyricLineEls = Array.from(lyricsEl.querySelectorAll('.lyric-line'));
       updateLyrics(currentMedia().currentTime, true);
       updateLyricOffsetLabel();
       if (ui.immerseOpen) updateImmersiveContent(true);
@@ -2940,6 +3018,7 @@
     ui.lyrics = [];
     ui.plainLyrics = plainLines;
     ui.lyricIndex = -1;
+    ui.lyricLineEls = [];
     $('#lyricsSource').textContent = source || '未同步歌词';
     lyricsEl.classList.add('plain');
     lyricsEl.innerHTML = plainLines.map((line) => `<div class="lyric-line">${esc(line)}</div>`).join('');
@@ -2958,6 +3037,7 @@
     ui.lyricsRawText = '';
     ui.lyricsRawSource = '';
     ui.lyricIndex = -1;
+    ui.lyricLineEls = [];
     lyricsEl.classList.remove('plain');
     $('#lyricsSource').textContent = options.source || '';
     const retry = options.retry
@@ -3136,12 +3216,28 @@
       else break;
     }
     if (index === ui.lyricIndex && !force) return;
+    const previous = ui.lyricIndex;
     ui.lyricIndex = index;
-    const lines = lyricsEl.querySelectorAll('.lyric-line');
-    lines.forEach((line, i) => {
-      line.classList.toggle('active', i === index);
-      line.classList.toggle('near', Math.abs(i - index) === 1 && index >= 0);
-    });
+    const lines = ui.lyricLineEls.length === ui.lyrics.length
+      ? ui.lyricLineEls
+      : (ui.lyricLineEls = Array.from(lyricsEl.querySelectorAll('.lyric-line')));
+    if (force) {
+      lines.forEach((line, i) => {
+        line.classList.toggle('active', i === index);
+        line.classList.toggle('near', Math.abs(i - index) === 1 && index >= 0);
+      });
+    } else {
+      if (previous >= 0) {
+        lines[previous]?.classList.remove('active');
+        lines[previous - 1]?.classList.remove('near');
+        lines[previous + 1]?.classList.remove('near');
+      }
+      if (index >= 0) {
+        lines[index]?.classList.add('active');
+        lines[index - 1]?.classList.add('near');
+        lines[index + 1]?.classList.add('near');
+      }
+    }
     if (index >= 0 && lines[index]) {
       const line = lines[index];
       const target = line.offsetTop - lyricsEl.clientHeight / 2 + line.clientHeight / 2;
@@ -3757,11 +3853,13 @@
         const built = createImmersiveCharMarkup(line);
         lineEl.innerHTML = built.markup;
         lineEl.style.setProperty('--chars', String(built.count));
+        ui.immerseCharEls = Array.from(lineEl.querySelectorAll('.ls-char:not(.ls-space)'));
         transEl.textContent = line.translation || '';
         $('#lsPrev').textContent = prev?.text || '';
         $('#lsNext').textContent = next?.text || '';
       } else {
         lineEl.innerHTML = `<span class="ls-char intro">${esc(track.title)}</span>`;
+        ui.immerseCharEls = [];
         transEl.textContent = '前奏';
         $('#lsPrev').textContent = '';
         $('#lsNext').textContent = next?.text || '';
@@ -3791,21 +3889,25 @@
       ? media.duration
       : (ui.current?.duration || 0);
     const current = Number.isFinite(time) ? time : (media.currentTime || 0);
-    const fraction = duration ? Math.min(1, Math.max(0, current / duration)) : 0;
-    $('#lsSeekFill').style.width = `${fraction * 100}%`;
-    $('#lsSeekFill').nextElementSibling.style.left = `${fraction * 100}%`;
-    $('#lsCur').textContent = fmtTime(current);
-    $('#lsTotal').textContent = fmtTime(duration || ui.current?.duration || 0);
+    const fraction = ui.immerseSeekDrag != null
+      ? ui.immerseSeekDrag
+      : (duration ? Math.min(1, Math.max(0, current / duration)) : 0);
+    const pct = `${(fraction * 100).toFixed(2)}%`;
+    if (lsSeekFill) lsSeekFill.style.width = pct;
+    if (lsSeekKnob) lsSeekKnob.style.left = pct;
+    const displayTime = ui.immerseSeekDrag != null ? ui.immerseSeekDrag * duration : current;
+    if (lsCurEl) lsCurEl.textContent = fmtTime(displayTime);
+    if (lsTotalEl) lsTotalEl.textContent = fmtTime(duration || ui.current?.duration || 0);
 
     if (!ui.lyrics.length || ui.lyricIndex < 0) return;
     const line = ui.lyrics[ui.lyricIndex];
     const next = ui.lyrics[ui.lyricIndex + 1];
     let end = next ? next.time : line.time + 5;
     if (!Number.isFinite(end) || end <= line.time + 0.25) end = line.time + 4;
-    const progress = Math.min(1, Math.max(0, (current - line.time) / (end - line.time)));
-    $('#lsCurrent').style.setProperty('--line-p', progress.toFixed(3));
+    const progress = Math.min(1, Math.max(0, (displayTime - line.time) / (end - line.time)));
+    if (lsCurrentEl) lsCurrentEl.style.setProperty('--line-p', progress.toFixed(3));
 
-    const chars = $$('#lsLine .ls-char:not(.ls-space)');
+    const chars = ui.immerseCharEls;
     if (!chars.length) return;
     const lit = Math.min(chars.length, Math.floor(progress * chars.length) + 1);
     if (!force && lit === ui.immerseLitCount) return;
@@ -4075,39 +4177,65 @@
 
   function bindImmersiveSeek() {
     const track = $('#lsSeekTrack');
-    let dragging = false;
-    const apply = (event) => {
+    const preview = (event) => {
       const rect = track.getBoundingClientRect();
+      if (!rect.width) return;
       const fraction = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
       const media = currentMedia();
       const duration = Number.isFinite(media.duration) && media.duration > 0 ? media.duration : (ui.current?.duration || 0);
       if (!duration) return;
-      media.currentTime = fraction * duration;
-      $('#lsSeekFill').style.width = `${fraction * 100}%`;
-      $('#lsSeekFill').nextElementSibling.style.left = `${fraction * 100}%`;
+      ui.immerseSeekDrag = fraction;
       updateImmersiveProgress(fraction * duration, true);
-      updateLyrics(fraction * duration, true);
     };
     track.addEventListener('pointerdown', (event) => {
-      if (!ui.current) return;
-      dragging = true;
+      if (event.button !== 0 || !ui.current) return;
+      const media = currentMedia();
+      const duration = Number.isFinite(media.duration) && media.duration > 0 ? media.duration : (ui.current?.duration || 0);
+      if (!duration) return;
       track.classList.add('dragging');
       try {
         track.setPointerCapture(event.pointerId);
       } catch {
         /* Synthetic pointers from tests may not have an active capture. */
       }
-      apply(event);
+      preview(event);
     });
     track.addEventListener('pointermove', (event) => {
-      if (dragging) apply(event);
+      if (ui.immerseSeekDrag != null) preview(event);
     });
-    const stop = () => {
-      dragging = false;
+    const commit = (event) => {
+      if (ui.immerseSeekDrag == null) return;
+      const fraction = ui.immerseSeekDrag;
+      ui.immerseSeekDrag = null;
       track.classList.remove('dragging');
+      const media = currentMedia();
+      const duration = Number.isFinite(media.duration) && media.duration > 0 ? media.duration : (ui.current?.duration || 0);
+      if (duration) {
+        const target = fraction * duration;
+        media.currentTime = target;
+        updateLyrics(target, true);
+        updateImmersiveProgress(target, true);
+        updateProgress(true);
+      }
+      if (event) track.releasePointerCapture?.(event.pointerId);
     };
-    track.addEventListener('pointerup', stop);
-    track.addEventListener('pointercancel', stop);
+    track.addEventListener('pointerup', commit);
+    track.addEventListener('pointercancel', commit);
+    track.addEventListener('keydown', (event) => {
+      if (!ui.current) return;
+      const media = currentMedia();
+      if (event.key === 'ArrowLeft') {
+        media.currentTime = Math.max(0, media.currentTime - 5);
+        event.preventDefault();
+      } else if (event.key === 'ArrowRight') {
+        media.currentTime = Math.min(media.duration || media.currentTime + 5, media.currentTime + 5);
+        event.preventDefault();
+      } else {
+        return;
+      }
+      updateLyrics(media.currentTime, true);
+      updateProgress(true);
+    });
   }
 
   function bindImmersive() {
@@ -4187,7 +4315,7 @@
     ui.playing = true;
     updatePlayIcon();
     startTicker();
-    updateProgress();
+    updateProgress(true);
     if (ui.current && !ui.current.isRemote && ui.countedId !== ui.current.id) {
       ui.countedId = ui.current.id;
       ui.current.plays = (ui.current.plays || 0) + 1;
@@ -4200,11 +4328,12 @@
     ui.playing = false;
     updatePlayIcon();
     stopTicker();
-    updateProgress();
+    updateProgress(true);
   }
 
   function onTimeUpdate(media) {
     if (media !== currentMedia()) return;
+    if (ui.ticker && ui.playing) return;
     updateProgress();
     updateLyrics(media.currentTime);
   }
@@ -4328,8 +4457,17 @@
       scheduleSave();
     });
     $('#btnSpeed').addEventListener('click', (event) => {
-      const rect = event.currentTarget.getBoundingClientRect();
-      showSpeedMenu(rect.left + rect.width / 2, rect.top);
+      const anchor = event.currentTarget;
+      if (contextMenu.classList.contains('open') && ui.menuAnchor === anchor) {
+        hideMenus();
+        return;
+      }
+      if (ui.menuClosedAnchor === anchor && Date.now() - ui.menuClosedAt < 240) {
+        ui.menuClosedAnchor = null;
+        return;
+      }
+      const rect = anchor.getBoundingClientRect();
+      showSpeedMenu(rect.left + rect.width / 2, rect.top, anchor);
     });
     $('#miniFav').addEventListener('click', () => {
       if (ui.current) toggleFavorite(ui.current.id);
@@ -4412,15 +4550,20 @@
     const track = $('#seekTrack');
     const updateFromPointer = (event) => {
       const rect = track.getBoundingClientRect();
+      if (!rect.width) return;
       const fraction = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
       ui.seekDrag = fraction;
       const duration = Number.isFinite(currentMedia().duration) ? currentMedia().duration : (ui.current?.duration || 0);
-      $('#seekFill').style.width = `${fraction * 100}%`;
-      $('#seekKnob').style.left = `${fraction * 100}%`;
-      $('#timeCur').textContent = fmtTime(fraction * duration);
+      const pct = `${(fraction * 100).toFixed(2)}%`;
+      ui.lastProgress.fill = pct;
+      if (seekFill) seekFill.style.width = pct;
+      if (seekKnob) seekKnob.style.left = pct;
+      const curText = fmtTime(fraction * duration);
+      ui.lastProgress.timeCur = curText;
+      if (timeCurEl) timeCurEl.textContent = curText;
     };
     track.addEventListener('pointerdown', (event) => {
-      if (!ui.current) return;
+      if (event.button !== 0 || !ui.current) return;
       const duration = Number.isFinite(currentMedia().duration) ? currentMedia().duration : (ui.current.duration || 0);
       if (!duration) return;
       try {
@@ -4440,11 +4583,13 @@
       const media = currentMedia();
       const duration = Number.isFinite(media.duration) ? media.duration : (ui.current?.duration || 0);
       if (duration) {
-        media.currentTime = ui.seekDrag * duration;
+        const target = ui.seekDrag * duration;
+        media.currentTime = target;
+        updateLyrics(target, true);
       }
       ui.seekDrag = null;
       track.classList.remove('dragging');
-      updateProgress();
+      updateProgress(true);
       if (event) track.releasePointerCapture?.(event.pointerId);
     };
     track.addEventListener('pointerup', commit);
@@ -4458,8 +4603,11 @@
       } else if (event.key === 'ArrowRight') {
         media.currentTime = Math.min(media.duration || media.currentTime + 5, media.currentTime + 5);
         event.preventDefault();
+      } else {
+        return;
       }
-      updateProgress();
+      updateLyrics(media.currentTime, true);
+      updateProgress(true);
     });
   }
 
@@ -4467,6 +4615,7 @@
     const track = $('#volTrack');
     const update = (event) => {
       const rect = track.getBoundingClientRect();
+      if (!rect.width) return;
       const fraction = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
       state.settings.volume = fraction;
       if (fraction > 0) state.settings.muted = false;
@@ -4474,12 +4623,14 @@
       scheduleSave();
     };
     track.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0) return;
       try {
         track.setPointerCapture(event.pointerId);
       } catch {
         /* Synthetic pointers may not have an active capture. */
       }
       ui.volumeDrag = true;
+      track.classList.add('dragging');
       update(event);
     });
     track.addEventListener('pointermove', (event) => {
@@ -4487,6 +4638,7 @@
     });
     const end = (event) => {
       ui.volumeDrag = false;
+      track.classList.remove('dragging');
       if (event) track.releasePointerCapture?.(event.pointerId);
     };
     track.addEventListener('pointerup', end);
@@ -4506,7 +4658,7 @@
   /* Menus / modal                                                      */
   /* ------------------------------------------------------------------ */
 
-  function positionMenu(menu, x, y) {
+  function positionMenu(menu, x, y, anchor = null) {
     menu.style.visibility = 'hidden';
     menu.style.left = '0px';
     menu.style.top = '0px';
@@ -4521,15 +4673,17 @@
     menu.style.top = `${top}px`;
     menu.style.visibility = '';
     ui.menuOpenAt = Date.now();
+    ui.menuAnchor = anchor;
   }
 
   function hideMenus() {
     contextMenu.classList.remove('open');
     contextMenu.setAttribute('aria-hidden', 'true');
+    ui.menuAnchor = null;
     $('#addPopover')?.classList.remove('is-open');
   }
 
-  function showSpeedMenu(x, y) {
+  function showSpeedMenu(x, y, anchor = null) {
     contextMenu.innerHTML = `
       <div class="ctx-label">播放速度</div>
       ${[0.75, 1, 1.25, 1.5, 2].map((rate) => `
@@ -4537,19 +4691,19 @@
           ${state.settings.speed === rate ? icon('check') : '<span style="width:15px"></span>'}
           <span>${rate}×</span>
         </button>`).join('')}`;
-    positionMenu(contextMenu, x - 100, y - 190);
-    $$('[data-speed]', contextMenu).forEach((button) => {
-      button.addEventListener('click', () => {
-        state.settings.speed = Number(button.dataset.speed);
-        applyRate();
-        scheduleSave();
-        hideMenus();
-        toast(`播放速度 ${state.settings.speed}×`);
-      });
-    });
+    positionMenu(contextMenu, x - 100, y - 190, anchor);
+    contextMenu.onclick = (event) => {
+      const button = event.target.closest('[data-speed]');
+      if (!button) return;
+      state.settings.speed = Number(button.dataset.speed);
+      applyRate();
+      scheduleSave();
+      hideMenus();
+      toast(`播放速度 ${state.settings.speed}×`);
+    };
   }
 
-  function showTrackMenu(track, x, y, playlistId = null) {
+  function showTrackMenu(track, x, y, playlistId = null, anchor = null) {
     const favorite = isFavorite(track.id);
     const inPlaylist = playlistId && getPlaylist(playlistId)?.trackIds.includes(track.id);
     const remote = Boolean(track.isRemote);
@@ -4567,7 +4721,7 @@
       <div class="ctx-sep"></div>
       <button class="ctx-item danger" data-menu-action="remove">${icon('trash')}<span>${remote ? '从qianqu移除' : '从音乐库移除'}</span></button>
     `;
-    positionMenu(contextMenu, x, y);
+    positionMenu(contextMenu, x, y, anchor);
     contextMenu.onclick = async (event) => {
       const button = event.target.closest('[data-menu-action]');
       if (!button) return;
@@ -4892,7 +5046,6 @@
     }
     if (!track) return;
     toggleFavorite(track.id);
-    if (ui.view.name === 'network' && !ui.query) render();
   }
 
   function updateFavoriteUi(trackId) {
@@ -4906,6 +5059,14 @@
     }
     const stageLabel = $('#stageFav span');
     if (stageLabel && ui.current?.id === trackId) stageLabel.textContent = favorite ? '已收藏' : '收藏';
+    $$('.network-fav[data-net-id]').forEach((button) => {
+      if (button.dataset.netId !== trackId) return;
+      button.classList.toggle('active', favorite);
+      button.querySelector('use')?.setAttribute('href', favorite ? '#i-heart-fill' : '#i-heart');
+      const label = favorite ? '取消收藏' : '收藏到 qianqu';
+      button.title = label;
+      button.setAttribute('aria-label', label);
+    });
     $('#navFavCount').textContent = state.favorites.length;
   }
 
@@ -5054,11 +5215,19 @@
       return;
     }
     if (action === 'menu' && id) {
+      if (contextMenu.classList.contains('open') && ui.menuAnchor === actionElement) {
+        hideMenus();
+        return;
+      }
+      if (ui.menuClosedAnchor === actionElement && Date.now() - ui.menuClosedAt < 240) {
+        ui.menuClosedAnchor = null;
+        return;
+      }
       const track = getTrack(id);
       if (!track) return;
       const rect = actionElement.getBoundingClientRect();
       const playlistId = ui.view.name === 'playlist' ? ui.view.id : null;
-      showTrackMenu(track, rect.right - 6, rect.bottom + 6, playlistId);
+      showTrackMenu(track, rect.right - 6, rect.bottom + 6, playlistId, actionElement);
       return;
     }
     if (action === 'page-prev' || action === 'page-next') {
@@ -5180,11 +5349,31 @@
 
   function bindNavigation() {
     $$('.nav-item').forEach((item) => {
-      item.addEventListener('click', () => switchView(item.dataset.nav));
+      item.addEventListener('click', () => {
+        const nav = item.dataset.nav;
+        if (ui.view.name === nav && !ui.query && !stage.classList.contains('open')) {
+          viewScroll.scrollTo({ top: 0, behavior: 'smooth' });
+          return;
+        }
+        switchView(nav);
+      });
     });
-    $('#playlistList').addEventListener('click', (event) => {
+    const playlistList = $('#playlistList');
+    playlistList.addEventListener('click', (event) => {
       const item = event.target.closest('.playlist-item');
-      if (item) switchView('playlist', item.dataset.playlist);
+      if (!item) return;
+      if (ui.view.name === 'playlist' && ui.view.id === item.dataset.playlist && !ui.query && !stage.classList.contains('open')) {
+        viewScroll.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+      switchView('playlist', item.dataset.playlist);
+    });
+    playlistList.addEventListener('contextmenu', (event) => {
+      const item = event.target.closest('.playlist-item');
+      if (!item) return;
+      event.preventDefault();
+      const playlist = getPlaylist(item.dataset.playlist);
+      if (playlist) showPlaylistMenu(playlist, event.clientX, event.clientY);
     });
     viewRoot.addEventListener('click', onViewClick);
     viewRoot.addEventListener('contextmenu', (event) => {
@@ -5209,8 +5398,8 @@
         searchActiveNetwork(event.target.value);
         return;
       }
-      if (event.target.closest?.('.network-row') && (event.key === 'Enter' || event.key === ' ')) {
-        const row = event.target.closest('.network-row');
+      const row = event.target instanceof Element ? event.target.closest('.network-row') : null;
+      if (row && event.target === row && (event.key === 'Enter' || event.key === ' ')) {
         event.preventDefault();
         event.stopPropagation();
         playNetworkTrack(row.dataset.netId);
@@ -5260,9 +5449,14 @@
     document.addEventListener('pointerdown', (event) => {
       if (Date.now() - ui.menuOpenAt < 80) return;
       const target = event.target instanceof Element ? event.target : null;
-      if (!target || !contextMenu.contains(target)) {
-        contextMenu.classList.remove('open');
-        contextMenu.setAttribute('aria-hidden', 'true');
+      if (contextMenu.classList.contains('open') && (!target || !contextMenu.contains(target))) {
+        if (target && ui.menuAnchor && ui.menuAnchor.contains(target)) {
+          ui.menuClosedAnchor = ui.menuAnchor;
+          ui.menuClosedAt = Date.now();
+        } else {
+          ui.menuClosedAnchor = null;
+        }
+        hideMenus();
       }
       if (!target || (!queuePanel.contains(target) && !target.closest('#btnQueue'))) {
         closeQueue();
@@ -5399,7 +5593,7 @@
         return;
       }
       if (mod && event.key.toLowerCase() === 'k') return;
-      if (event.code === 'Space' && event.target.closest?.('button')) return;
+      if (event.code === 'Space' && event.target.closest?.('button:focus-visible, [role="button"]:focus-visible')) return;
       if (event.code === 'Space') {
         event.preventDefault();
         togglePlay();
@@ -5648,7 +5842,7 @@
     }, true);
 
     requestAnimationFrame(() => {
-      setTimeout(() => $('#boot').classList.add('done'), 260);
+      setTimeout(() => $('#boot').classList.add('done'), 120);
     });
 
     setTimeout(validateLibrary, 1200);
