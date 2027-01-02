@@ -92,6 +92,15 @@ const musicLoginWindows = new Map();
 const musicStreamTargets = new Map();
 let MetingCtorPromise = null;
 
+const MUSIC_CACHE_LIMIT_BYTES = 512 * 1024 * 1024;
+const MUSIC_CACHE_MAX_FILE_BYTES = 80 * 1024 * 1024;
+let musicCacheDir = '';
+let musicCacheIndexFile = '';
+let musicCacheReady = false;
+let musicCacheSaveTimer = null;
+const musicCacheIndex = { version: 1, totalBytes: 0, entries: {} };
+const musicCacheInflight = new Map();
+
 async function getMetingCtor() {
   if (!MetingCtorPromise) {
     MetingCtorPromise = import('@meting/core').then((module) => module.default);
@@ -307,9 +316,213 @@ async function searchMusicProvider(providerId, query) {
   return items.map((item) => normalizeRawMetingTrack(providerId, item)).filter(Boolean);
 }
 
-async function resolveMusicStream(providerId, urlId) {
+function musicCacheKey(kind, id) {
+  return crypto.createHash('sha1').update(`${kind}|${id}`).digest('hex');
+}
+
+function musicCachePathFor(key) {
+  return path.join(musicCacheDir, `${key}.bin`);
+}
+
+function scheduleSaveMusicCacheIndex() {
+  if (!musicCacheReady || !musicCacheIndexFile) return;
+  clearTimeout(musicCacheSaveTimer);
+  musicCacheSaveTimer = setTimeout(() => {
+    musicCacheSaveTimer = null;
+    fsp.writeFile(musicCacheIndexFile, JSON.stringify(musicCacheIndex), 'utf8').catch(() => {});
+  }, 240);
+}
+
+async function loadMusicCache() {
+  musicCacheReady = false;
+  if (!musicCacheDir || !musicCacheIndexFile) return;
+  try {
+    await fsp.mkdir(musicCacheDir, { recursive: true });
+    const raw = JSON.parse(await fsp.readFile(musicCacheIndexFile, 'utf8'));
+    musicCacheIndex.entries = raw?.entries && typeof raw.entries === 'object' ? raw.entries : {};
+    musicCacheIndex.totalBytes = 0;
+    for (const [key, entry] of Object.entries(musicCacheIndex.entries)) {
+      if (!/^[a-f0-9]{40}$/.test(key) || !entry?.file) {
+        delete musicCacheIndex.entries[key];
+        continue;
+      }
+      try {
+        const stat = await fsp.stat(entry.file);
+        entry.size = stat.size;
+        musicCacheIndex.totalBytes += stat.size;
+      } catch {
+        delete musicCacheIndex.entries[key];
+      }
+    }
+    musicCacheReady = true;
+    await evictMusicCache();
+  } catch {
+    musicCacheIndex.entries = {};
+    musicCacheIndex.totalBytes = 0;
+    try {
+      await fsp.mkdir(musicCacheDir, { recursive: true });
+      musicCacheReady = true;
+    } catch {
+      musicCacheReady = false;
+    }
+  }
+}
+
+async function evictMusicCache(needed = 0) {
+  if (!musicCacheReady) return;
+  const entries = Object.entries(musicCacheIndex.entries)
+    .sort((a, b) => (a[1].lastAccess || 0) - (b[1].lastAccess || 0));
+  while (entries.length && musicCacheIndex.totalBytes + needed > MUSIC_CACHE_LIMIT_BYTES) {
+    const [key, entry] = entries.shift();
+    delete musicCacheIndex.entries[key];
+    musicCacheIndex.totalBytes = Math.max(0, musicCacheIndex.totalBytes - (Number(entry.size) || 0));
+    if (entry.file) fsp.unlink(entry.file).catch(() => {});
+  }
+  scheduleSaveMusicCacheIndex();
+}
+
+async function musicCacheLookup(kind, id) {
+  if (!musicCacheReady) return null;
+  const key = musicCacheKey(kind, id);
+  const entry = musicCacheIndex.entries[key];
+  if (!entry?.file) return null;
+  try {
+    const stat = await fsp.stat(entry.file);
+    if (!stat.size) throw new Error('empty');
+    entry.size = stat.size;
+    entry.lastAccess = Date.now();
+    scheduleSaveMusicCacheIndex();
+    return { key, ...entry };
+  } catch {
+    delete musicCacheIndex.entries[key];
+    musicCacheIndex.totalBytes = Math.max(0, musicCacheIndex.totalBytes - (Number(entry.size) || 0));
+    scheduleSaveMusicCacheIndex();
+    return null;
+  }
+}
+
+async function musicCacheDelete(kind, id) {
+  const key = musicCacheKey(kind, id);
+  const entry = musicCacheIndex.entries[key];
+  if (!entry) return;
+  delete musicCacheIndex.entries[key];
+  musicCacheIndex.totalBytes = Math.max(0, musicCacheIndex.totalBytes - (Number(entry.size) || 0));
+  if (entry.file) await fsp.unlink(entry.file).catch(() => {});
+  scheduleSaveMusicCacheIndex();
+}
+
+async function downloadMusicCache(kind, id, url, headers, mimeHint = '') {
+  if (!musicCacheReady || !url) return null;
+  const key = musicCacheKey(kind, id);
+  if (musicCacheIndex.entries[key]) return musicCacheLookup(kind, id);
+  if (musicCacheInflight.has(key)) return musicCacheInflight.get(key);
+  const job = (async () => {
+    const tmp = `${musicCachePathFor(key)}.${process.pid}.tmp`;
+    try {
+      const upstream = await net.fetch(url, { headers });
+      if (!upstream.ok) throw new Error(`cache fetch ${upstream.status}`);
+      const length = Number(upstream.headers.get('content-length')) || 0;
+      if (length > MUSIC_CACHE_MAX_FILE_BYTES) return null;
+      const buffer = Buffer.from(await upstream.arrayBuffer());
+      if (!buffer.length || buffer.length > MUSIC_CACHE_MAX_FILE_BYTES) return null;
+      await evictMusicCache(buffer.length);
+      await fsp.writeFile(tmp, buffer);
+      const file = musicCachePathFor(key);
+      await fsp.rename(tmp, file);
+      const mime = upstream.headers.get('content-type') || mimeHint || 'audio/mpeg';
+      musicCacheIndex.entries[key] = {
+        file,
+        size: buffer.length,
+        mime,
+        lastAccess: Date.now(),
+        kind,
+        id,
+      };
+      musicCacheIndex.totalBytes += buffer.length;
+      scheduleSaveMusicCacheIndex();
+      return { key, ...musicCacheIndex.entries[key] };
+    } catch {
+      await fsp.unlink(tmp).catch(() => {});
+      return null;
+    } finally {
+      musicCacheInflight.delete(key);
+    }
+  })();
+  musicCacheInflight.set(key, job);
+  return job;
+}
+
+function scheduleMusicCacheFill(kind, id, url, headers, mimeHint) {
+  if (!musicCacheReady) return;
+  downloadMusicCache(kind, id, url, headers, mimeHint).catch(() => {});
+}
+
+function parseByteRange(rangeHeader, size) {
+  const match = /bytes=(\d*)-(\d*)/i.exec(String(rangeHeader || ''));
+  if (!match) return null;
+  let start = match[1] === '' ? null : Number(match[1]);
+  let end = match[2] === '' ? null : Number(match[2]);
+  if (start === null && end === null) return null;
+  if (start === null) {
+    const suffix = Math.min(size, end || 0);
+    start = Math.max(0, size - suffix);
+    end = size - 1;
+  } else {
+    if (!Number.isFinite(start) || start < 0) return null;
+    if (end === null || !Number.isFinite(end) || end >= size) end = size - 1;
+  }
+  if (start >= size || end < start) return null;
+  return { start, end };
+}
+
+async function serveCachedMedia(request, key) {
+  if (!/^[a-f0-9]{40}$/.test(key)) return new Response('Not found', { status: 404 });
+  const entry = musicCacheIndex.entries[key];
+  if (!entry?.file) return new Response('Not found', { status: 404 });
+  try {
+    const data = await fsp.readFile(entry.file);
+    entry.lastAccess = Date.now();
+    entry.size = data.length;
+    scheduleSaveMusicCacheIndex();
+    const mime = entry.mime || 'application/octet-stream';
+    const range = parseByteRange(request.headers.get('range'), data.length);
+    const headers = {
+      'Content-Type': mime,
+      'Accept-Ranges': 'bytes',
+      'Access-Control-Allow-Origin': '*',
+      'Cache-Control': 'no-store',
+    };
+    if (!range) {
+      headers['Content-Length'] = String(data.length);
+      return new Response(data, { status: 200, headers });
+    }
+    const slice = data.subarray(range.start, range.end + 1);
+    headers['Content-Length'] = String(slice.length);
+    headers['Content-Range'] = `bytes ${range.start}-${range.end}/${data.length}`;
+    return new Response(slice, { status: 206, headers });
+  } catch {
+    return new Response('Not found', { status: 404 });
+  }
+}
+
+async function resolveMusicStream(providerId, urlId, force = false) {
   const provider = getMusicProvider(providerId);
   if (!provider) throw new Error('不支持的平台');
+  const cacheId = `${providerId}:${urlId}`;
+  if (force) await musicCacheDelete('online', cacheId);
+  else {
+    const cached = await musicCacheLookup('online', cacheId);
+    if (cached) {
+      return {
+        ok: true,
+        url: '',
+        proxyUrl: `qianqu-music://cache/${cached.key}`,
+        cached: true,
+        qualityLabel: '缓存',
+        size: cached.size || 0,
+      };
+    }
+  }
   const meting = await getMeting(providerId);
   const raw = await meting.url(urlId, 999);
   let data;
@@ -318,13 +531,20 @@ async function resolveMusicStream(providerId, urlId) {
     throw new Error('当前账号没有这首歌的可用播放权限，或歌曲需要会员');
   }
   const streamUrl = String(data.url).replace(/^http:\/\//i, 'https://');
+  const cookie = await getMusicCookieHeader(providerId);
   const token = crypto.randomBytes(12).toString('hex');
   musicStreamTargets.set(token, {
     url: streamUrl,
     providerId,
-    cookie: await getMusicCookieHeader(providerId),
+    cookie,
     at: Date.now(),
     expiresAt: Date.now() + 30 * 60 * 1000,
+  });
+  scheduleMusicCacheFill('online', cacheId, streamUrl, {
+    Referer: provider.referer || 'https://music.163.com/',
+    'User-Agent': BILI_UA,
+    Accept: '*/*',
+    ...(cookie ? { Cookie: cookie } : {}),
   });
   return {
     ok: true,
@@ -2276,9 +2496,32 @@ async function getBilibiliNewMusic() {
 async function resolveBilibiliAudio(bvid, cid, force = false) {
   if (!bvid) throw new Error('缺少 bvid');
   const cacheKey = `bili:stream:${bvid}:${cid || 0}`;
-  if (!force) {
+  const diskId = String(bvid);
+  if (force) await musicCacheDelete('bili', diskId);
+  else {
+    const disk = await musicCacheLookup('bili', diskId);
+    if (disk) {
+      return {
+        ok: true,
+        bvid,
+        cid: Number(cid) || 0,
+        proxyUrl: `whale-bili://cache/${disk.key}`,
+        cached: true,
+        qualityLabel: '缓存',
+      };
+    }
     const cached = biliCacheGet(cacheKey, 10 * 60 * 1000);
-    if (cached) return cached;
+    if (cached) {
+      if (cached.streamUrl) {
+        scheduleMusicCacheFill('bili', diskId, cached.streamUrl, {
+          Referer: BILI_REFERER,
+          Origin: BILI_REFERER,
+          'User-Agent': BILI_UA,
+          Accept: '*/*',
+        }, cached.mimeType || 'audio/mp4');
+      }
+      return cached;
+    }
   }
 
   let detail = null;
@@ -2322,6 +2565,12 @@ async function resolveBilibiliAudio(bvid, cid, force = false) {
     mimeType: audio.mimeType || 'audio/mp4',
   };
   biliCacheSet(cacheKey, result);
+  scheduleMusicCacheFill('bili', String(bvid), streamUrl, {
+    Referer: BILI_REFERER,
+    Origin: BILI_REFERER,
+    'User-Agent': BILI_UA,
+    Accept: '*/*',
+  }, result.mimeType);
   return result;
 }
 
@@ -2736,7 +2985,10 @@ if (!gotLock) {
     stateFile = path.join(app.getPath('userData'), 'library.json');
     coversDir = path.join(app.getPath('userData'), 'covers');
     biliLyricsCacheFile = path.join(app.getPath('userData'), 'bili-lyrics-cache.json');
+    musicCacheDir = path.join(app.getPath('userData'), 'music-cache');
+    musicCacheIndexFile = path.join(musicCacheDir, 'index.json');
     await loadBiliLyricsCache();
+    await loadMusicCache();
     await fsp.mkdir(coversDir, { recursive: true });
 
     protocol.handle('whale-cover', async (request) => {
@@ -2769,6 +3021,9 @@ if (!gotLock) {
     protocol.handle('whale-bili', async (request) => {
       try {
         const url = new URL(request.url);
+        if (url.hostname === 'cache') {
+          return serveCachedMedia(request, decodeURIComponent(url.pathname.replace(/^\/+/, '')));
+        }
         if (url.hostname !== 'stream') return new Response('Not found', { status: 404 });
         const token = decodeURIComponent(url.pathname.replace(/^\/+/, ''));
         const entry = biliStreamTargets.get(token);
@@ -2800,6 +3055,7 @@ if (!gotLock) {
         if (outputHeaders.get('content-type') === 'video/mp4') {
           outputHeaders.set('content-type', 'audio/mp4');
         }
+        if (!outputHeaders.get('accept-ranges')) outputHeaders.set('Accept-Ranges', 'bytes');
         outputHeaders.set('Access-Control-Allow-Origin', '*');
         return new Response(upstream.body, {
           status: upstream.status,
@@ -2815,6 +3071,9 @@ if (!gotLock) {
     protocol.handle('qianqu-music', async (request) => {
       try {
         const url = new URL(request.url);
+        if (url.hostname === 'cache') {
+          return serveCachedMedia(request, decodeURIComponent(url.pathname.replace(/^\/+/, '')));
+        }
         if (url.hostname !== 'stream') return new Response('Not found', { status: 404 });
         const token = decodeURIComponent(url.pathname.replace(/^\/+/, ''));
         const entry = musicStreamTargets.get(token);
@@ -2836,6 +3095,7 @@ if (!gotLock) {
           const value = upstream.headers.get(name);
           if (value) outputHeaders.set(name, value);
         }
+        if (!outputHeaders.get('accept-ranges')) outputHeaders.set('Accept-Ranges', 'bytes');
         outputHeaders.set('Access-Control-Allow-Origin', '*');
         return new Response(upstream.body, {
           status: upstream.status,
@@ -2875,6 +3135,11 @@ function registerIpc() {
   ipcMain.handle('window:toggle-fullscreen', () => {
     if (!mainWindow) return false;
     mainWindow.setFullScreen(!mainWindow.isFullScreen());
+    return mainWindow.isFullScreen();
+  });
+  ipcMain.handle('window:set-fullscreen', (_event, enabled) => {
+    if (!mainWindow) return false;
+    mainWindow.setFullScreen(Boolean(enabled));
     return mainWindow.isFullScreen();
   });
   ipcMain.handle('window:zoom', (_event, action = 'reset', value = 1) => {
@@ -3105,7 +3370,7 @@ function registerIpc() {
   });
   ipcMain.handle('music:resolve', async (_event, payload = {}) => {
     try {
-      return await resolveMusicStream(String(payload?.provider || ''), String(payload?.urlId || ''));
+      return await resolveMusicStream(String(payload?.provider || ''), String(payload?.urlId || ''), Boolean(payload?.force));
     } catch (error) {
       return { ok: false, error: error?.message || '音频解析失败' };
     }

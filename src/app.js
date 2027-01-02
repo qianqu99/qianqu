@@ -146,6 +146,8 @@
     playToken: 0,
     videoCinema: false,
     windowFullscreen: false,
+    htmlFullscreen: false,
+    fullscreenExitLock: false,
     immerseOpen: false,
     immerseLineKey: '',
     immerseLitCount: -1,
@@ -1978,12 +1980,13 @@
   }
 
   function ensureBiliStream(track, force = false) {
-    if (track.url && !force) return Promise.resolve(track);
+    if (track.url && !force && isCachedMediaUrl(track.url)) return Promise.resolve(track);
     if (ui.bili.resolving.has(track.id)) return ui.bili.resolving.get(track.id);
     const promise = bridge.biliResolve(track.bvid, track.cid, force || Boolean(track.streamRetry))
       .then((result) => {
         if (!result?.ok) throw new Error(result?.error || 'B站音频解析失败');
         track.url = result.proxyUrl || result.streamUrl;
+        if (result.cid) track.cid = result.cid;
         if (result.duration) track.duration = result.duration;
         if (!track.cover && result.cover) track.cover = result.cover;
         track.qualityLabel = result.qualityLabel || '';
@@ -1996,10 +1999,14 @@
     return promise;
   }
 
+  function isCachedMediaUrl(url) {
+    return /^(qianqu-music|whale-bili):\/\/cache\//i.test(String(url || ''));
+  }
+
   function ensureOnlineStream(track, force = false) {
-    if (track.url && !force) return Promise.resolve(track);
+    if (track.url && !force && isCachedMediaUrl(track.url)) return Promise.resolve(track);
     if (ui.online.resolving.has(track.id)) return ui.online.resolving.get(track.id);
-    const promise = bridge.musicResolve(track.providerId || track.source, track.urlId)
+    const promise = bridge.musicResolve(track.providerId || track.source, track.urlId, force || Boolean(track.streamRetry))
       .then((result) => {
         if (!result?.ok) throw new Error(result?.error || '音频解析失败');
         track.url = result.proxyUrl || result.url;
@@ -2301,26 +2308,31 @@
       toast('这个文件已经找不到了，跳过它吧', 'error');
       return;
     }
-    if (track.isRemote && track.needsStream && !track.url) {
+    if (track.isRemote && !options.streamReady && (!track.url || !isCachedMediaUrl(track.url) || track.needsStream)) {
       if (ui.current?.id === track.id && (ui.bili.resolving.has(track.id) || ui.online.resolving.has(track.id))) {
         return;
       }
       const token = ++ui.playToken;
       ui.lastTrackStartAt = performance.now();
-      audio.pause();
-      video.pause();
-      ui.playing = false;
-      ui.current = track;
-      updatePlayerBar();
-      updatePlayIcon();
-      refreshCurrentMarkers();
-      toast(`正在解析「${track.title}」的音频…`);
-      ensureRemoteStream(track)
+      if (!track.url) {
+        audio.pause();
+        video.pause();
+        ui.playing = false;
+        ui.current = track;
+        updatePlayerBar();
+        updatePlayIcon();
+        refreshCurrentMarkers();
+        toast(`正在解析「${track.title}」的音频…`);
+      }
+      ensureRemoteStream(track, Boolean(track.streamRetry))
         .then(() => {
-          if (token === ui.playToken) playTrack(id, options);
+          if (token === ui.playToken) playTrack(id, { ...options, streamReady: true });
         })
         .catch((error) => {
-          if (token === ui.playToken) toast(`音频解析失败：${error.message}`, 'error', 4600);
+          if (token === ui.playToken) {
+            if (track.url) playTrack(id, { ...options, streamReady: true });
+            else toast(`音频解析失败：${error.message}`, 'error', 4600);
+          }
         });
       return;
     }
@@ -2371,6 +2383,19 @@
     if (track.isVideo) openStage();
     if (options.autoplay !== false) playMedia();
     if (!track.isRemote || track.source === 'bilibili' || ONLINE_PROVIDERS[track.source]) scheduleSave();
+    prefetchUpcomingRemoteTrack();
+  }
+
+  function prefetchUpcomingRemoteTrack() {
+    if (!ui.queue.length) return;
+    let nextIndex = ui.queueIndex + 1;
+    if (nextIndex >= ui.queue.length) {
+      if (state.settings.repeat === 'all') nextIndex = 0;
+      else return;
+    }
+    const next = getTrack(ui.queue[nextIndex]);
+    if (!next?.isRemote || next.isVideo) return;
+    ensureRemoteStream(next).catch(() => {});
   }
 
   function playFromList(id) {
@@ -2654,6 +2679,113 @@
   /* Stage                                                              */
   /* ------------------------------------------------------------------ */
 
+  function getFullscreenElement() {
+    return document.fullscreenElement
+      || document.webkitFullscreenElement
+      || document.mozFullScreenElement
+      || document.msFullscreenElement
+      || null;
+  }
+
+  function isAppFullscreen() {
+    return Boolean(getFullscreenElement()) || Boolean(ui.windowFullscreen) || Boolean(ui.videoCinema);
+  }
+
+  function syncFullscreenButtons() {
+    const active = isAppFullscreen();
+    const href = active ? '#i-exit-fullscreen' : '#i-fullscreen';
+    const stageUse = $('#stageFull use');
+    const lyricUse = $('#lsFull use');
+    const cinemaUse = $('#videoCinemaFull use');
+    if (stageUse) stageUse.setAttribute('href', href);
+    if (lyricUse) lyricUse.setAttribute('href', href);
+    if (cinemaUse) cinemaUse.setAttribute('href', active ? '#i-exit-fullscreen' : '#i-fullscreen');
+    $('#stageFull')?.setAttribute('aria-label', active ? '退出全屏' : '全屏');
+    $('#lsFull')?.setAttribute('aria-label', active ? '退出全屏' : '全屏');
+    $('#videoCinemaFull')?.setAttribute('aria-label', active ? '退出全屏' : '全屏');
+    $('#videoCinemaFull')?.setAttribute('title', active ? '退出全屏' : '全屏');
+  }
+
+  async function requestElementFullscreen(element) {
+    if (!element || getFullscreenElement() === element) return true;
+    const request = element.requestFullscreen
+      || element.webkitRequestFullscreen
+      || element.mozRequestFullScreen
+      || element.msRequestFullscreen;
+    if (!request) return false;
+    try {
+      await request.call(element);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async function exitElementFullscreen() {
+    if (!getFullscreenElement()) return;
+    const exit = document.exitFullscreen
+      || document.webkitExitFullscreen
+      || document.mozCancelFullScreen
+      || document.msExitFullscreen;
+    if (!exit) return;
+    try {
+      await exit.call(document);
+    } catch {
+      /* Native Esc or the window manager may already have left fullscreen. */
+    }
+  }
+
+  async function setWindowFullscreen(enabled) {
+    const want = Boolean(enabled);
+    if (Boolean(ui.windowFullscreen) === want) return want;
+    try {
+      if (bridge.setFullscreen) ui.windowFullscreen = Boolean(await bridge.setFullscreen(want));
+      else ui.windowFullscreen = Boolean(await bridge.toggleFullscreen());
+    } catch {
+      /* Keep the last known window state if the IPC call fails. */
+    }
+    document.body.classList.toggle('is-fullscreen', Boolean(ui.windowFullscreen));
+    return ui.windowFullscreen;
+  }
+
+  async function enterAppFullscreen(target = stage) {
+    await requestElementFullscreen(target || stage);
+    await setWindowFullscreen(true);
+    syncFullscreenButtons();
+  }
+
+  async function exitAppFullscreen() {
+    await exitElementFullscreen();
+    await setWindowFullscreen(false);
+    syncFullscreenButtons();
+  }
+
+  function handleFullscreenChange() {
+    const fsEl = getFullscreenElement();
+    ui.htmlFullscreen = Boolean(fsEl);
+    if (fsEl === video || fsEl === $('#stageVideoWrap')) {
+      if (ui.current?.isVideo && !ui.videoCinema) {
+        enterVideoCinema({ skipFullscreenRequest: true });
+      }
+    }
+    if (!fsEl && ui.videoCinema && !ui.fullscreenExitLock) {
+      exitVideoCinema({ keepWindow: false });
+      return;
+    }
+    if (!fsEl && !ui.videoCinema && ui.windowFullscreen && !ui.fullscreenExitLock) {
+      setWindowFullscreen(false);
+    }
+    syncFullscreenButtons();
+  }
+
+  function placeWindowControls(floating) {
+    const controls = $('#winControls');
+    const host = $('.topbar-right');
+    if (!controls || !host) return;
+    if (floating) document.body.appendChild(controls);
+    else host.appendChild(controls);
+  }
+
   function openStage() {
     if (!ui.current) {
       toast('先挑一首歌吧', 'warn');
@@ -2661,18 +2793,24 @@
     }
     stage.classList.add('open');
     stage.setAttribute('aria-hidden', 'false');
+    document.body.classList.add('stage-open');
+    placeWindowControls(true);
     updateStageContent();
     loadLyrics(ui.current);
   }
 
-  function enterVideoCinema() {
+  function enterVideoCinema(options = {}) {
     if (!ui.current?.isVideo) return;
     ui.videoCinema = true;
     document.body.classList.add('video-cinema');
     stage.classList.add('video-cinema');
+    placeWindowControls(false);
     video.controls = true;
-    if (!ui.windowFullscreen) {
-      bridge.toggleFullscreen().catch(() => {});
+    syncFullscreenButtons();
+    if (!options.skipFullscreenRequest) {
+      enterAppFullscreen(stage).catch(() => {});
+    } else if (!ui.windowFullscreen) {
+      setWindowFullscreen(true).catch(() => {});
     }
   }
 
@@ -2681,15 +2819,22 @@
     ui.videoCinema = false;
     document.body.classList.remove('video-cinema');
     stage.classList.remove('video-cinema');
+    if (stage.classList.contains('open')) placeWindowControls(true);
     video.controls = false;
-    if (!options.keepWindow && ui.windowFullscreen) {
-      bridge.toggleFullscreen().catch(() => {});
+    syncFullscreenButtons();
+    if (!options.keepWindow) {
+      ui.fullscreenExitLock = true;
+      exitAppFullscreen().finally(() => {
+        ui.fullscreenExitLock = false;
+        syncFullscreenButtons();
+      });
     }
   }
 
   function toggleVideoCinema() {
     if (!ui.current?.isVideo) {
-      bridge.toggleFullscreen().catch(() => {});
+      if (isAppFullscreen()) exitAppFullscreen().catch(() => {});
+      else enterAppFullscreen(stage).catch(() => {});
       return;
     }
     if (ui.videoCinema) exitVideoCinema();
@@ -2701,8 +2846,10 @@
     if (ui.immerseOpen) closeLyricStage();
     stage.classList.remove('open');
     stage.setAttribute('aria-hidden', 'true');
-    if (ui.windowFullscreen) {
-      bridge.toggleFullscreen().catch(() => {});
+    document.body.classList.remove('stage-open');
+    placeWindowControls(false);
+    if (isAppFullscreen()) {
+      exitAppFullscreen().catch(() => {});
     }
   }
 
@@ -3510,8 +3657,8 @@
     clearTimeout(ui.immerseIdleTimer);
     clearTimeout(ui.immerseHintTimer);
     stopImmersiveCanvas();
-    if (!ui.immerseFullBefore && document.body.classList.contains('is-fullscreen')) {
-      bridge.toggleFullscreen().catch(() => {});
+    if (!ui.immerseFullBefore && isAppFullscreen()) {
+      exitAppFullscreen().catch(() => {});
     }
   }
 
@@ -4244,7 +4391,8 @@
     $('#stageImmerse').addEventListener('click', openLyricStage);
     $('#lsClose').addEventListener('click', closeLyricStage);
     $('#lsFull').addEventListener('click', () => {
-      bridge.toggleFullscreen().catch(() => {});
+      if (isAppFullscreen()) exitAppFullscreen().catch(() => {});
+      else enterAppFullscreen(lyricStage).catch(() => {});
     });
     $('#lsPlay').addEventListener('click', () => {
       togglePlay();
@@ -4519,6 +4667,7 @@
     $('#stageClose').addEventListener('click', closeStage);
     $('#stageFull').addEventListener('click', toggleVideoCinema);
     $('#videoCinemaExit')?.addEventListener('click', () => exitVideoCinema());
+    $('#videoCinemaFull')?.addEventListener('click', () => toggleVideoCinema());
     $('#stageFav').addEventListener('click', () => {
       if (ui.current) toggleFavorite(ui.current.id);
     });
@@ -4530,7 +4679,7 @@
       togglePlay();
     });
     video.addEventListener('click', () => {
-      if (ui.current?.isVideo) togglePlay();
+      if (ui.current?.isVideo && !video.controls) togglePlay();
     });
     video.addEventListener('dblclick', () => {
       if (ui.current?.isVideo) toggleVideoCinema();
@@ -5441,10 +5590,13 @@
       $('#winMax').setAttribute('aria-label', windowState.maximized ? '还原' : '最大化');
       $('#winMax').setAttribute('title', windowState.maximized ? '还原 (双击标题栏)' : '最大化 (双击标题栏)');
       document.body.classList.toggle('is-fullscreen', Boolean(windowState.fullscreen));
-      if (ui.videoCinema && !windowState.fullscreen) {
+      if (ui.videoCinema && !windowState.fullscreen && !getFullscreenElement()) {
         exitVideoCinema({ keepWindow: true });
       }
-      $('#stageFull use').setAttribute('href', windowState.fullscreen ? '#i-exit-fullscreen' : '#i-fullscreen');
+      syncFullscreenButtons();
+    });
+    ['fullscreenchange', 'webkitfullscreenchange', 'mozfullscreenchange', 'MSFullscreenChange'].forEach((eventName) => {
+      document.addEventListener(eventName, handleFullscreenChange);
     });
     document.addEventListener('pointerdown', (event) => {
       if (Date.now() - ui.menuOpenAt < 80) return;
@@ -5574,7 +5726,8 @@
       }
       if (event.key === 'F11') {
         event.preventDefault();
-        bridge.toggleFullscreen().catch(() => {});
+        if (isAppFullscreen()) exitAppFullscreen().catch(() => {});
+        else enterAppFullscreen(ui.immerseOpen ? lyricStage : stage).catch(() => {});
         return;
       }
       if (mod && event.key.toLowerCase() === 'm') {

@@ -2125,7 +2125,8 @@ input:focus-visible {
   .ls-pill,
   .ls-play,
   .ls-theme-btn,
-  .video-cinema-exit
+  .video-cinema-exit,
+  .video-cinema-full
 ):active {
   transform: scale(0.95);
   transition-duration: 0s;
