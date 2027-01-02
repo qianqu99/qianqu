@@ -553,13 +553,15 @@ button .icon,
 }
 
 .topbar {
+  position: relative;
+  z-index: 10;
   height: 78px;
   flex: none;
   display: flex;
-  align-items: center;
+  align-items: stretch;
   justify-content: space-between;
   gap: 20px;
-  padding: 0 12px 0 30px;
+  padding: 0 0 0 30px;
   -webkit-app-region: no-drag;
 }
 
@@ -589,6 +591,7 @@ button .icon,
 .topbar-right {
   position: relative;
   z-index: 3;
+  align-self: stretch;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -780,12 +783,15 @@ button .icon,
 }
 
 .win-controls {
+  position: relative;
+  z-index: 4;
   display: flex;
-  align-items: center;
+  align-items: stretch;
+  align-self: stretch;
   gap: 0;
-  height: 40px;
-  margin-left: 0;
-  margin-right: 0;
+  height: 100%;
+  margin: 0;
+  padding: 0;
   -webkit-app-region: no-drag;
 }
 
@@ -793,14 +799,14 @@ button .icon,
   width: 1px;
   height: 22px;
   flex: none;
-  margin: 0 8px 0 4px;
+  margin: 0 4px 0 4px;
   background: rgba(84, 104, 116, 0.22);
 }
 
 .win-btn {
   position: relative;
-  flex: 0 0 44px;
-  height: 40px;
+  flex: 0 0 48px;
+  height: 100%;
   display: grid;
   place-items: center;
   padding: 0;
@@ -812,15 +818,24 @@ button .icon,
   -webkit-app-region: no-drag;
 }
 
-/* The square button owns the hit area. Its rounded fill and SVG never intercept input. */
+.win-btn.close {
+  flex: 0 0 54px;
+  padding-right: 6px;
+}
+
+/* Full-height flush hit area (y=0..78, right=0) so top-right corner & cursor body always register. */
 .win-btn::before {
   content: '';
   position: absolute;
-  inset: 0;
-  border-radius: 8px;
+  inset: 12px 2px;
+  border-radius: 10px;
   background-color: transparent;
   pointer-events: none;
   transition: background-color 80ms ease-out;
+}
+
+.win-btn.close::before {
+  right: 8px;
 }
 
 .win-btn .icon {
