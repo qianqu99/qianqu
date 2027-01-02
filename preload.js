@@ -28,7 +28,7 @@ contextBridge.exposeInMainWorld('whale', {
   musicLogin: (provider) => ipcRenderer.invoke('music:login', { provider }),
   musicLogout: (provider) => ipcRenderer.invoke('music:logout', { provider }),
   musicSearch: (provider, query) => ipcRenderer.invoke('music:search', { provider, query }),
-  musicResolve: (provider, urlId) => ipcRenderer.invoke('music:resolve', { provider, urlId }),
+  musicResolve: (provider, urlId, force) => ipcRenderer.invoke('music:resolve', { provider, urlId, force: Boolean(force) }),
   musicPlaylists: (provider) => ipcRenderer.invoke('music:playlists', { provider }),
   musicPlaylist: (payload) => ipcRenderer.invoke('music:playlist', payload || {}),
   musicLyric: (provider, lyricId) => ipcRenderer.invoke('music:lyric', { provider, lyricId }),
@@ -37,6 +37,7 @@ contextBridge.exposeInMainWorld('whale', {
   toggleMaximize: () => ipcRenderer.invoke('window:toggle-maximize'),
   close: () => ipcRenderer.send('window:close'),
   toggleFullscreen: () => ipcRenderer.invoke('window:toggle-fullscreen'),
+  setFullscreen: (enabled) => ipcRenderer.invoke('window:set-fullscreen', Boolean(enabled)),
   zoom: (action, value) => ipcRenderer.invoke('window:zoom', action, value),
   onWindowState: (callback) => {
     const handler = (_event, state) => callback(state);

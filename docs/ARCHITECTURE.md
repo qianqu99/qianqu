@@ -104,10 +104,10 @@ qianqu 是一个 Electron 桌面应用，目标是让本地媒体、B 站歌单�
 | 协议 | 用途 | 关键点 |
 | --- | --- | --- |
 | `whale-cover://` | 本地封面缓存 | 只允许 24 位 hex 文件名，拒绝路径穿越 |
-| `whale-bili://` | B 站音频流 | 短 token、HTTPS、Referer、Range、CORS |
-| `qianqu-music://` | 在线音乐流 | 短 token、平台 Cookie、HTTPS、Range、CORS |
+| `whale-bili://` | B 站音频流 | 短 token、HTTPS、Referer、Range、CORS；`cache/` 主机读取本地缓存 |
+| `qianqu-music://` | 在线音乐流 | 短 token、平台 Cookie、HTTPS、Range、CORS；`cache/` 主机读取本地缓存 |
 
-代理不会把完整音频写入磁盘，只把上游响应流转发给 `<audio>`。
+首次播放仍走代理流，同时把完整音频写入 `%APPDATA%\qianqu\music-cache\`。缓存上限 512 MB，按最近使用淘汰；磁盘不可写时自动退回在线流。再次播放和队列预取优先读缓存，并继续支持 Range 拖动进度。
 
 ## 登录与会话
 
@@ -165,6 +165,7 @@ persist:music-kugou-auth
 ├─ bili-lyrics-cache.json   B 站歌词匹配缓存
 ├─ window.json              窗口位置 / 大小
 ├─ covers\                  本地封面缓存
+├─ music-cache\             在线音乐播放缓存（LRU，上限 512 MB）
 └─ Partitions\              各平台登录会话
 ```
 
