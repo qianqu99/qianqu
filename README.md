@@ -31,7 +31,7 @@
 - 登录使用各平台官方页面，Cookie 保存在独立会话分区
 - 所有界面、逻辑和图标都在本仓库中，可直接运行、修改和打包
 
-> 当前发布版本：**v2.0.2** · Windows 10 / 11 x64 · 绿色免安装
+> 当前发布版本：**v2.0.3** · Windows 10 / 11 x64 · 绿色免安装
 
 ## 功能
 
@@ -65,16 +65,16 @@
 前往 **[Releases](https://github.com/qianqu99/qianqu/releases/latest)** 下载：
 
 ```text
-qianqu-v2.0.2-win32-x64.zip
+qianqu-v2.0.3-win32-x64.zip
 ```
 
 解压后双击 `qianqu.exe` 即可运行，不需要安装，也不会写入系统目录。
 
 直接下载：
 
-- [qianqu v2.0.2 · Windows x64](https://github.com/qianqu99/qianqu/releases/download/v2.0.2/qianqu-v2.0.2-win32-x64.zip)
-- [SHA256 校验文件](https://github.com/qianqu99/qianqu/releases/download/v2.0.2/SHA256.txt)
-- [源代码 zip](https://github.com/qianqu99/qianqu/archive/refs/tags/v2.0.2.zip)
+- [qianqu v2.0.3 · Windows x64](https://github.com/qianqu99/qianqu/releases/download/v2.0.3/qianqu-v2.0.3-win32-x64.zip)
+- [SHA256 校验文件](https://github.com/qianqu99/qianqu/releases/download/v2.0.3/SHA256.txt)
+- [源代码 zip](https://github.com/qianqu99/qianqu/archive/refs/tags/v2.0.3.zip)
 
 ### 系统要求
 
@@ -88,7 +88,7 @@ qianqu-v2.0.2-win32-x64.zip
 
 ## 快速开始
 
-1. 解压 `qianqu-v2.0.2-win32-x64.zip`。
+1. 解压 `qianqu-v2.0.3-win32-x64.zip`。
 2. 双击 `qianqu.exe`。
 3. 点侧栏左下角「添加文件夹」，或把音乐 / 视频直接拖进窗口。
 4. 在「网络音乐」里选择 Bilibili、网易云、QQ 音乐或酷狗。
@@ -191,7 +191,7 @@ qianqu/
 │  ├─ screenshots/             README 截图
 │  ├─ ARCHITECTURE.md          进程、协议、数据流说明
 │  ├─ FAQ.md                   常见问题
-│  ├─ release-notes-v2.0.2.md  发布说明
+│  ├─ release-notes-v2.0.3.md  发布说明
 │  ├─ index.html               GitHub Pages 主页
 │  ├─ site.css                 Pages 主页样式
 │  └─ social-preview.png       GitHub 社交预览图
@@ -327,9 +327,9 @@ npm run pack
 
 ## 版本记录
 
-当前版本 **v2.0.2**：窗口按钮即时悬停与按下反馈、顶栏曲库搜索和大曲库分页浏览。
+当前版本 **v2.0.3**：右上角按钮热区、视频全屏进出，以及在线音乐本地缓存。
 
-完整记录见 [CHANGELOG.md](CHANGELOG.md) 和 [v2.0.2 发布说明](docs/release-notes-v2.0.2.md)。
+完整记录见 [CHANGELOG.md](CHANGELOG.md) 和 [v2.0.3 发布说明](docs/release-notes-v2.0.3.md)。
 
 ## 许可
 

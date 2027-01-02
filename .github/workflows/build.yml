@@ -60,9 +60,15 @@ jobs:
         run: |
           $tag = $env:GITHUB_REF_NAME
           $zip = "qianqu-$tag-win32-x64.zip"
+          $notes = "docs/release-notes-$tag.md"
           gh release view $tag 2>$null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag $zip SHA256.txt --clobber
+            if (Test-Path $notes) {
+              gh release edit $tag --title "qianqu $tag · 播放器" --notes-file $notes
+            }
+          } elseif (Test-Path $notes) {
+            gh release create $tag $zip SHA256.txt --title "qianqu $tag · 播放器" --notes-file $notes
           } else {
             gh release create $tag $zip SHA256.txt --title "qianqu $tag · 播放器" --generate-notes
           }
